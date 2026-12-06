@@ -443,7 +443,7 @@ static int start(const char* name, const pci_dev_t* d, const char* args) {
     LN_ADD(p.auth == KDRV_AUTH_PUBLISHER ? ", подпись издателя Ed25519 подтверждена" : ", издатель не подтверждён (локально)");
     LN_ADD(b->irq_on ? ", прерывание MSI включено" : (granted & CAP_IRQ) ? ", прерывания у устройства нет" : ""); LN_ADD("\n");
     #undef LN_ADD
-    ln[n] = 0; uart_print(ln);
+    ln[n] = 0; uart_print_atomic(ln);
     life_note("drv-start", name, pid);
     return pid;
 }
