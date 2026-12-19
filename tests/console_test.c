@@ -17,6 +17,7 @@
 #include "fscmd.h"
 #include "pci.h"
 #include "blk.h"
+#include "vfs.h"
 void smp_describe(void (*out)(const char*)) { out("smp stub\n"); }
 int smp_selftest_start(void) { return -1; }
 char kernel_start[4096];
@@ -71,16 +72,24 @@ void platform_status(void (*out)(const char*)) { out("IRQ stub\n"); }
 void platform_hw(void (*out)(const char*)) { hw_describe(hw_get(), out); }
 void build_cmd(const char* a) { (void)a; }
 int platform_console_cmd(const char* c, const char* a) { (void)c; (void)a; return 0; }
-void platform_poweroff(void) {}
-void platform_reboot(void) {}
+static unsigned poweroff_calls, reboot_calls, block_flush_calls, flush_calls;
+static int failed_usb = -1, failed_block;
+static uint64_t visited_volumes;
+void platform_poweroff(void) { poweroff_calls++; }
+void platform_reboot(void) { reboot_calls++; }
 int rng_get(void* o, unsigned long n) { for (unsigned long i = 0; i < n; i++) ((unsigned char*)o)[i] = (unsigned char)i; return 0; }
 const char* rng_sources(void) { return "test"; }
 int audio_master(int p) { return p < 0 ? 100 : p; }
 void audiocmd_record(const char* a) { (void)a; }
 void audiocmd_sound(const char* a) { (void)a; }
 void audiocmd_beep(const char* a) { (void)a; }
-int blk_flush_all(void) { return 0; }
-int vfs_flush(int n) { (void)n; return 0; }
+int blk_flush_all(void) { block_flush_calls++; return failed_block; }
+int vfs_flush(int n) {
+    CHECK(n >= 0 && n < VFS_MAX);
+    visited_volumes |= UINT64_C(1) << n;
+    flush_calls++;
+    return n == failed_usb ? KFS_ERR_IO : n == VFS_MAX - 1 ? KFS_OK : KFS_ERR_NOFS;
+}
 void prog_request_file(const char* n, const char* f) { (void)n; (void)f; }
 void life_print(void) {}
 void display_print_info(void) { emit("[FB] info\n"); }
@@ -259,6 +268,14 @@ int main(void) {
     reset(); fscall = 0; feed("write /a.txt hello world\r");
     CHECK(fscall && !strcmp(fscall, "fscmd_write") && !strcmp(fsarg, "/a.txt hello world"));
     reset(); fscall = 0; feed("ls\r"); CHECK(fscall && !strcmp(fscall, "fscmd_ls") && !fsarg[0]);
+    reset(); failed_usb = VFS_MAX - 1; feed("poweroff\n");
+    CHECK(flush_calls == VFS_MAX && visited_volumes == UINT64_MAX && block_flush_calls == 1);
+    CHECK(!poweroff_calls && has("/usb63") && has("отменено"));
+    reset(); failed_usb = -1; failed_block = 1; feed("reboot\n");
+    CHECK(!reboot_calls && has("write cache not flushed") && has("отменено"));
+    reset(); failed_block = 0; feed("poweroff\n"); feed("reboot\n");
+    CHECK(poweroff_calls == 1 && reboot_calls == 1 && block_flush_calls == 4 && flush_calls == 4 * VFS_MAX);
+    CHECK(!has("отменено"));
     /* каждая команда и каждый псевдоним из help находятся в таблице и выполняются (опасные тесты, останавливающие систему, пропускаются) */
     {
         static char helptext[16384];

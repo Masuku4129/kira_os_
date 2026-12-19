@@ -385,12 +385,24 @@ static void cmd_files(const char* a) {
     uart_print("[KIRA FILES] explorer: "); uart_print(w[0][0] ? w[0] : "(as before)"); uart_print(" | "); uart_print(w[1][0] ? w[1] : "(as before)"); uart_print("\n");
 }
 /* Выключение и перезагрузка: сначала опыт и кэши дисков, потом - машина. */
-static void power_prepare(void) {
+static int power_prepare(void) {
     uart_print("сохраняю опыт и данные дисков...\n");
     experience_save_now();
-    for (int i = 0; i < 4; i++) vfs_flush(i);
+    int failed = 0;
+    for (int i = 0; i < VFS_MAX; i++) {
+        int r = vfs_flush(i);
+        if (r != KFS_OK && r != KFS_ERR_NOFS) {
+            uart_print("[KIRA DISK] не удалось записать /usb"); uart_print_dec((uint64_t)i); uart_print("\n");
+            failed = 1;
+        }
+    }
     int bad = blk_flush_all();
-    if (bad) { uart_print("[KIRA DISK] write cache not flushed on "); uart_print_dec((uint64_t)bad); uart_print(" disk(s)\n"); }
+    if (bad) {
+        uart_print("[KIRA DISK] write cache not flushed on "); uart_print_dec((uint64_t)bad); uart_print(" disk(s)\n");
+        failed = 1;
+    }
+    if (failed) uart_print("Действие отменено: устраните ошибку записи и повторите команду.\n");
+    return !failed;
 }
 static void cmd_volume(const char* a) {
     while (a && *a == ' ') a++;
@@ -410,8 +422,8 @@ static void cmd_random(const char* a) {
     for (int i = 0; i < 16; i++) { uart_putchar("0123456789abcdef"[b[i] >> 4]); uart_putchar("0123456789abcdef"[b[i] & 15]); }
     uart_print("\n");
 }
-static void cmd_poweroff(const char* a) { (void)a; power_prepare(); platform_poweroff(); }
-static void cmd_reboot(const char* a) { (void)a; power_prepare(); platform_reboot(); }
+static void cmd_poweroff(const char* a) { (void)a; if (power_prepare()) platform_poweroff(); }
+static void cmd_reboot(const char* a) { (void)a; if (power_prepare()) platform_reboot(); }
 static void cmd_wasm(const char* a) {                       /* модуль WebAssembly - в интерпретаторе (Ring 3) */
     while (a && *a == ' ') a++;
     if (!a || *a != '/') { uart_print("wasm /путь/модуль.wasm: программа WebAssembly (одна для x86-64 и ARM64), модули - в /wasm\n"); return; }
