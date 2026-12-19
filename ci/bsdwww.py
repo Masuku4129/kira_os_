@@ -11,14 +11,17 @@ def build(name="ne_pci", cset="ne2k", mirror="https://10.0.2.100/bsd", out="ci-o
         if fetch.stderr:
             sys.stderr.write(fetch.stderr)
         raise RuntimeError(f"OpenBSD fixture fetch failed (exit {fetch.returncode})")
-    commit = [l.split()[1] for l in open(os.path.join(ROOT, "drivers/bsdcorpus/manifest.txt")) if l.startswith("commit ")][0]
+    with open(os.path.join(ROOT, "drivers/bsdcorpus/manifest.txt")) as manifest:
+        commit = next(line.split()[1] for line in manifest if line.startswith("commit "))
     sysd = os.path.join(ROOT, "build-bsd/corpus", cset, "sys")
     w = os.path.abspath(out); shutil.rmtree(w, ignore_errors=True); os.makedirs(w)
     r = subprocess.run([sys.executable, os.path.join(ROOT, "tools/bsd_recipe.py"), sysd, os.path.join(ROOT, "drivers/bsdcorpus/index.txt"),
                         os.path.join(ROOT, "build-bsd/corpus/pcidevs/sys/dev/pci/pcidevs"), name, commit, w, "--corpus-base", mirror], capture_output=True, text=True)
     if r.returncode:
         sys.stderr.write(r.stderr)
-        raise RuntimeError(f"OpenBSD recipe fixture generation failed (exit {r.returncode})")
+        lines = r.stderr.strip().splitlines()
+        detail = f": {lines[-1][:1024]}" if lines else ""
+        raise RuntimeError(f"OpenBSD recipe fixture generation failed (exit {r.returncode}){detail}")
     dn = min(os.listdir(w), key=len); d = os.path.join(w, dn)
     rec = open(os.path.join(d, "drvget.rec")).read().splitlines()
     names = ["drvget.rec"]

@@ -7,10 +7,21 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-from ci import kira_vm
+from ci import bsdwww, kira_vm
 
 
 class VmSelectionTests(unittest.TestCase):
+    def test_openbsd_recipe_preserves_diagnostic_in_skip_reason(self):
+        fetch = SimpleNamespace(returncode=0)
+        failed = SimpleNamespace(
+            returncode=1,
+            stderr="preparing recipe\nfxp_pci: license gate: driver sources have mixed licenses\n",
+        )
+        with tempfile.TemporaryDirectory() as out, redirect_stderr(StringIO()):
+            with patch.object(bsdwww.subprocess, "run", side_effect=[fetch, failed]):
+                with self.assertRaisesRegex(RuntimeError, r"exit 1.*fxp_pci: license gate"):
+                    bsdwww.build(name="fxp_pci", out=out)
+
     def test_explicit_external_skip_and_typo_are_distinct(self):
         cases = [{"name": "boot"}, {"name": "external"}]
         selected, coverage = kira_vm.select_scenarios(
