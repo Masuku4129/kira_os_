@@ -46,8 +46,10 @@ int  virtio_attach(virtio_dev_t* v, const pci_dev_t* pci);
 int  virtio_begin(virtio_dev_t* v, uint64_t want);
 int  virtio_queue_setup(virtio_dev_t* v, virtq_t* q, uint16_t index, uint16_t max_size);
 void virtio_driver_ok(virtio_dev_t* v);
-/* 0 only on an acknowledged reset. Do not release DMA buffers on failure. */
-int virtio_fail(virtio_dev_t* v);
+/* FAILED + сброс: 0 только после подтверждения устройства, <0 при таймауте.
+   Вызывающий останавливает отправку команд до вызова. Без подтверждения не
+   освобождать память устройства. Отзыв отображений IOMMU — отдельный шаг. */
+int  virtio_fail(virtio_dev_t* v);
 /* Отправляет цепочку буферов (до 8) и ждёт завершения. 0 - готово, -1 - таймаут. */
 int  virtq_run(virtq_t* q, const virtq_buf_t* bufs, int n);
 
@@ -62,7 +64,8 @@ int  virtq_take(virtq_t* q, uint16_t* id, uint32_t* len);   /* 1 - взят */
 int  virtio_dma_grant(virtio_dev_t* v, uint64_t phys, uint32_t bytes);
 /* Проверка принуждения: очередь, память которой устройству НЕ выдавали, и пуск. 1 - IOMMU остановила обращение
    (записана ошибка DMA), 0 - ошибки не было (изоляция не подтверждена), -1 - устройство не согласует
-   VIRTIO_F_ACCESS_PLATFORM, его DMA идёт мимо IOMMU. Устройство после проверки сброшено. */
+   VIRTIO_F_ACCESS_PLATFORM, его DMA идёт мимо IOMMU. -2 — сброс не подтверждён:
+   не освобождать память очереди и не переводить устройство в passthrough. */
 int  virtio_iommu_check(virtio_dev_t* v);
 
 /* Непрерывная память для DMA (обнулена). Возвращает указатель; *phys - адрес для устройства. 0 - нет памяти. */

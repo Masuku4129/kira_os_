@@ -509,13 +509,21 @@ ALL.append(sc("cc-native", "kcc на Кире: cc собирает C-прогр�
     {"send": "runlocal lang"}, {"sleep": 6},
     {"log": [r"atomic: counter=9 ok1=1 ok2=0 seen=100 xchg=100 sync=42", r"struct: 526 42 -5", r"varargs: 60 45", r"case: zero digit two-digit big",
              r"elvis: 11 6", r"fmt: \[   42\]\[ab   \]\[000ff\]\[k\]"]},
+    # Real wire helpers; no privileges or device access from the guest test process.
+    {"sleep": 1}, {"send": "cc vgpu.c vgpu"},
+    {"expect": r"kcc: ok: vgpu\.c -> vgpu, \d+ байт", "timeout": 60},
+    {"sleep": 1}, {"send": "runlocal vgpu"},
+    {"expect": r"virtio-gpu-wire: PASS", "timeout": 30},
+    {"expect": r"'local-vgpu' finished, exit code 0,", "timeout": 30},
     # компилятору дано только CAP_FS: он ни разу не получил отказ; имя с путём не принимается
     {"log_forbid": NO_ERR + [r"\[KIRA CAPS\] process 'kcc'", r"NOT refused", r"native: .*BAD", r"native: malloc failed", r"\[IMMUNE\] /data/kcc/.*отклонён"]},
     {"cmd": "runlocal ../bin/plasma", "must": [r"\[LOCAL\] недопустимое имя файла"]},
     {"responsive": "status", "within": 5},
 ], smp=2, mem="1G", put={"/data/kcc/hello.c": os.path.join(_CC, "hello.c"), "/data/kcc/bad.c": os.path.join(_CC, "bad.c"),
                           "/data/kcc/net.c": os.path.join(_CC, "net.c"),
-                          "/data/kcc/lang.c": os.path.join(_CC, "lang.c")}))
+                          "/data/kcc/lang.c": os.path.join(_CC, "lang.c"),
+                          "/data/kcc/vgpu.c": "tests/virtio_gpu_wire_test.c",
+                          "/data/kcc/virtio_gpu_wire.h": "virtio_gpu_wire.h"}))
 
 # Драйверы Ring 3: пакет edu намеренно MMIO-only до появления проверенной IOMMU-изоляции.
 # Тест проверяет безопасный запуск, отказ DMA/MSI, запрет чужого BAR и восстановление устройства после остановки/сбоя.

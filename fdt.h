@@ -37,5 +37,10 @@ int fdt_node_enabled(const void* fdt, int node);
    32 бита x8r8g8b8/a8r8g8b8 (как у ядра); -1 - нет узла; -2 - неполный узел; -3 - другой формат (в format). */
 typedef struct { uint64_t base, size; uint32_t width, height, stride; char format[16]; } fdt_fb_t;
 int fdt_simplefb(const void* fdt, fdt_fb_t* fb);
+/* Validated DTB only. Returns 0 with a unique PCI requester -> SMMUv3 stream
+   route, 1 for no route, -1 for an unsupported or ambiguous topology.
+   Discovery only; it does not enable translation or authorize DMA. */
+int fdt_pci_smmuv3_route(const void* fdt, int pci, uint16_t rid, int* provider, uint32_t* sid);
+
 
 #endif

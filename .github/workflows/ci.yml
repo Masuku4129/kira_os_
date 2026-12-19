@@ -411,6 +411,8 @@ jobs:
           python3 ci/memory_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out mem-ci-out/arm64
           python3 ci/boot_profile_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out bootprofile-ci-out/arm64
           python3 ci/virtio_gpu_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out displaymode-ci-out/arm64 --runtime-mode
+          python3 ci/virtio_gpu_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out gpu-ci-out/arm64
+          bash tests/arm_smmu_vm_test.sh gpu-ci-out/smmu-queue
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -431,6 +433,16 @@ jobs:
         with:
           name: display-mode-arm64
           path: displaymode-ci-out/arm64/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: virtio-gpu-arm64
+          path: gpu-ci-out/arm64/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smmu-command-arm64
+          path: gpu-ci-out/smmu-queue/serial.log
 
   vm:
     needs: [detect-changes, build]
@@ -502,6 +514,9 @@ jobs:
       - name: Change and revert actual VirtIO resolution
         if: matrix.shard == 0
         run: python3 ci/virtio_gpu_vm.py --arch x86 --image kira.iso --disk kira.disk --out displaymode-ci-out/x86 --runtime-mode
+      - name: VirtIO graphics and console fallback
+        if: matrix.shard == 0
+        run: python3 ci/virtio_gpu_vm.py --arch x86 --image kira.iso --disk kira.disk --out gpu-ci-out/x86
       - uses: actions/upload-artifact@v4
         if: always() && matrix.shard == 0
         with:
@@ -517,6 +532,11 @@ jobs:
         with:
           name: display-mode-x86
           path: displaymode-ci-out/x86/
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.shard == 0
+        with:
+          name: virtio-gpu-x86
+          path: gpu-ci-out/x86/
       - uses: actions/upload-artifact@v4
         if: always()
         with:

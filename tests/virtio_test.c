@@ -48,6 +48,9 @@ static uint8_t vdisk[DISK_SECT * 512];
 static uint8_t mmio[0x4000];
 typedef struct { int no_v1, reject_features, ro, size_max, drop, no_flush, legacy_only; } vopt_t;
 static vopt_t opt;
+/* Positive = number of status polls before ack; negative = no ack. */
+static int reset_delay, reset_polls;
+
 static struct {
     uint32_t dfsel, gfsel; uint32_t gf[2]; uint8_t status; uint16_t qsel, qsize, qen; uint64_t desc, avail, used;
     uint16_t last_avail; int kick_wait, nreq, nflush, nread, nwrite, max_len; int features_written, queue_programmed;
@@ -105,7 +108,9 @@ uint64_t host_mmio_read(const volatile void* a, int size) {
         case 8: return dv.gfsel;
         case 12: return dv.gf[dv.gfsel & 1];
         case 18: return 1;
-        case 20: return dv.status;
+        case 20:
+            if (reset_polls > 0 && --reset_polls == 0) memset(&dv, 0, sizeof dv);
+            return dv.status;
         case 22: return dv.qsel;
         case 24: return dv.qsel == 0 ? 256 : 0;                 /* устройство предлагает 256: драйвер обязан ограничить */
         case 28: return dv.qen;
@@ -125,7 +130,11 @@ void host_mmio_write(volatile void* a, int size, uint64_t v) {
         case 12: dv.gf[dv.gfsel & 1] = (uint32_t)v; dv.features_written++; return;
         case 20: {
             uint8_t s = (uint8_t)v;
-            if (s == 0) { memset(&dv, 0, sizeof dv); return; }                        /* сброс */
+            if (s == 0) {
+                if (reset_delay == 0) memset(&dv, 0, sizeof dv);
+                reset_polls = reset_delay;
+                return;
+            }
             if (s & 0x80) { dv.status = s; return; }
             if (!(s & 1) || (dv.status & ~s)) viol++;                                   /* биты только добавляются, начиная с ACK */
             if ((s & 8) && !(dv.status & 8)) {
@@ -308,6 +317,18 @@ int main(void) {
     CHECK(d->read(d, 0, 1, buf) == -5 && d->write(d, 0, 1, buf) == -5);
     CHECK(dv.status == 0);                                                    /* устройство сброшено: в нашу память больше не пишет */
     CHECK(viol == 0);
+
+    /* Stop reports completion only once the transport acknowledges reset. */
+    virtio_dev_t stopped = { .common = mmio };
+    dv.status = VIRTIO_ST_ACK | VIRTIO_ST_DRIVER_OK;
+    reset_delay = 4;
+    CHECK(virtio_fail(&stopped) == 0 && dv.status == 0 && reset_polls == 0);
+    dv.status = VIRTIO_ST_ACK | VIRTIO_ST_DRIVER_OK;
+    reset_delay = -1;
+    CHECK(virtio_fail(&stopped) < 0 && (dv.status & VIRTIO_ST_FAILED) && reset_polls == -1);
+    reset_delay = 0;
+    CHECK(virtio_fail(&stopped) == 0 && dv.status == 0);
+    puts("virtio: reset acknowledges delayed stop and reports an unresponsive device (PASS)");
 
     printf("virtio: PCI bus/bridge/BAR/capabilities, virtio 1.0 init order, rings, chunking, size_max, RO, flush, timeout, KiraFS over virtio passed\n");
     return 0;

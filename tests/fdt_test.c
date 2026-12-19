@@ -53,10 +53,16 @@ static unsigned build(void) {
       begin("framebuffer@3c000000"); pstr("compatible", "simple-framebuffer", 19); pstr("status", "okay", 5);
         { uint32_t r[] = { 0, 0x3c000000, 0, 800 * 600 * 4 }; pcells("reg", r, 4); }
         p1("width", 800); p1("height", 600); p1("stride", 3200); pstr("format", "a8r8g8b8", 9); end();
+      begin("smmuv3@9050000"); pstr("compatible", "arm,smmu-v3", sizeof "arm,smmu-v3");
+        p1("#iommu-cells", 1); p1("phandle", 17); end();
+      begin("pcie@10000000"); pstr("compatible", "pci-host-ecam-generic", sizeof "pci-host-ecam-generic");
+        { uint32_t m[] = { 0x100, 17, 0x300, 16, 0x200, 17, 0x400, 16 }; pcells("iommu-map", m, 8); }
+        p1("iommu-map-mask", 0xFFFFFFFFu);
+      end();
       begin("chosen"); pstr("stdout-path", "/pl011@9000000", 15); pstr("bootargs", "console=ttyAMA0", 16); end();
     end();
     w32(9);
-    unsigned off_struct = 40 + 32, off_str = off_struct + sn, total = off_str + tn;
+    unsigned off_struct = 40 + 32, off_str = off_struct + sn, total = (off_str + tn + 3u) & ~3u;
     memset(blob, 0, sizeof blob);
     be(blob, FDT_MAGIC); be(blob + 4, total); be(blob + 8, off_struct); be(blob + 12, off_str); be(blob + 16, 40);
     be(blob + 20, 17); be(blob + 24, 16); be(blob + 28, 0); be(blob + 32, tn); be(blob + 36, sn);
@@ -103,6 +109,29 @@ int main(void) {
     CHECK(mem >= 0 && fdt_reg(blob, mem, 0, &a, &s) == 0 && a == 0x40000000 && s == 0x40000000);
     int cpus = fdt_find_path(blob, "/cpus");
     CHECK(cpus >= 0 && fdt_count_type(blob, cpus, "cpu") == 4);  /* cpu-map не ядро */
+    int pci = fdt_find_path(blob, "/pcie");
+    int smmu = fdt_find_path(blob, "/smmuv3");
+    int provider = -1;
+    uint32_t sid = 0;
+    CHECK(fdt_pci_smmuv3_route(blob, pci, 0x10F, &provider, &sid) == 0 && provider == smmu && sid == 0x30F);
+    CHECK(fdt_pci_smmuv3_route(blob, pci, 0x200, &provider, &sid) == 0 && provider == smmu && sid == 0x400);
+    CHECK(fdt_pci_smmuv3_route(blob, pci, 0x110, &provider, &sid) == 1 && sid == 0x400);
+    uint8_t* map = (uint8_t*)fdt_prop(blob, pci, "iommu-map", 0);
+    uint8_t* mask = (uint8_t*)fdt_prop(blob, pci, "iommu-map-mask", 0);
+    if (map && mask) {
+        be(map + 24, 0x30F);  /* two requester ranges cannot claim a single stream */
+        CHECK(fdt_pci_smmuv3_route(blob, pci, 0x100, &provider, &sid) == -1 && sid == 0x400);
+        be(map + 24, 0x400);
+        be(mask, 0xFFF8);     /* an aliased requester group is deliberately unsupported */
+        CHECK(fdt_pci_smmuv3_route(blob, pci, 0x100, &provider, &sid) == -1);
+        be(mask, 0xFFFFFFFFu);
+        be(map + 28, 0);
+        CHECK(fdt_pci_smmuv3_route(blob, pci, 0x100, &provider, &sid) == -1);
+        be(map + 28, 16);
+        be(map + 20, 999);
+        CHECK(fdt_pci_smmuv3_route(blob, pci, 0x100, &provider, &sid) == -1);
+        be(map + 20, 17);
+    } else CHECK(0);
     int cpu2 = fdt_find_path(blob, "/cpus/cpu@2");
     uint32_t r32 = 0;
     CHECK(cpu2 >= 0 && fdt_prop_u32(blob, cpu2, "reg", &r32) == 0 && r32 == 2);
@@ -180,7 +209,7 @@ int main(void) {
               (KBI_F_FDT | KBI_F_FRAMEBUFFER | KBI_F_CMDLINE));
         CHECK(h->mmap_count == 1);
         const kbi_mmap_entry_t* mm = kbi_mmap(handoff);
-        CHECK(mm[0].base == 0x40000000 && mm[0].length == 0x50000000);
+        CHECK(mm && mm[0].base == 0x40000000 && mm[0].length == 0x50000000);
         CHECK(h->fb_phys == 0x3c000000 && h->fb_width == 800 && h->fb_height == 600);
         CHECK(h->cmdline_len == 16 &&
               !strcmp((const char*)handoff + h->cmdline_off, "console=ttyAMA0"));

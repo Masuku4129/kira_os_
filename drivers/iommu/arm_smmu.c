@@ -53,6 +53,14 @@
 #define SMMU_CR0ACK_EVENTQEN (1u << 2)
 #define SMMU_CR0ACK_CMDQEN   (1u << 3)
 
+/* Command queue controls, ARM SMMUv3. */
+#define SMMU_CMDQ_CONS_ERR   (0x7fu << 24)
+#define SMMU_CMDQ_GERROR     ((1u << 0) | (1u << 8))
+#define SMMU_CMD_SYNC_SEV    (0x46ull | (2ull << 12))
+#define SMMU_CMD_CFGI_STE    0x03ull
+#define SMMU_CFGI_STE_LEAF   1ull
+#define SMMU_STE_DENY_VALID  1ull /* V=1, Config=0b000 (no translation or bypass). */
+
 #define SMMU_QUEUE_LOG2      8u
 #define SMMU_QUEUE_BASE_ADDR_MASK 0x000fffffffffffe0ull
 #define SMMU_STRTAB_BASE_ADDR_MASK 0x000fffffffffffc0ull
@@ -204,6 +212,7 @@ int kira_smmu_v3_prepare(struct kira_smmu *smmu, uint64_t physical_base,
     smmu->stream_table_allocation_pages = 0;
     smmu->stream_table_lock = 0;
     smmu->cmdq_lock = 0;
+    smmu->cmdq_failed = 0;
     for (uint32_t i = 0; i < 8; ++i)
         smmu->stream_ids[i] = 0;
     /* Start from an unallocated queue state; every failure path can unwind. */
@@ -331,6 +340,125 @@ int kira_smmu_v3_prepare(struct kira_smmu *smmu, uint64_t physical_base,
     return KIRA_SMMU_OK;
 }
 
+/* Caller holds cmdq_lock. Publish one ordered transaction, either a fence
+ * alone or leaf configuration invalidation followed by the same fence.
+ * The wrap bit participates in completion; consuming only the invalidation
+ * is not completion. Error/timeout quarantines the queue until disable. */
+static int smmu_cmd_transaction(struct kira_smmu *smmu, const struct kira_smmu_platform *platform,
+                                uint64_t cfg, uint64_t cfg_arg)
+{
+    volatile uint8_t *regs = smmu->registers;
+    uint32_t n = smmu->queue_entries, before, cons, iter;
+    uint64_t *entry;
+    uint32_t mask = 2u * n - 1u;
+    uint32_t count = cfg ? 2u : 1u;
+    int rc = KIRA_SMMU_HARDWARE_ERROR;
+
+    if (smmu->cmdq_failed) return rc;
+    before = smmu->cmdq_producer;
+
+    platform->read_barrier(platform->context);
+    cons = smmu_read32(regs, SMMU_CMDQ_CONS);
+    if ((cons & SMMU_CMDQ_CONS_ERR) ||
+        ((smmu_read32(regs, SMMU_GERROR) ^ smmu_read32(regs, SMMU_GERRORN)) & SMMU_CMDQ_GERROR) ||
+        (cons & mask) != before ||
+        !(smmu_read32(regs, SMMU_CR0ACK) & SMMU_CR0ACK_CMDQEN))
+        goto fail;
+
+    if (cfg) {
+        entry = (uint64_t *)smmu->cmdq + 2u * (before & (n - 1u));
+        entry[0] = cfg;
+        entry[1] = cfg_arg;
+        if (platform->clean_cache)
+            platform->clean_cache(platform->context, entry, 2u * sizeof *entry);
+    }
+    entry = (uint64_t *)smmu->cmdq + 2u * ((before + count - 1u) & (n - 1u));
+    entry[0] = SMMU_CMD_SYNC_SEV;
+    entry[1] = 0;
+    if (platform->clean_cache)
+        platform->clean_cache(platform->context, entry, 2u * sizeof *entry);
+    platform->write_barrier(platform->context);
+    smmu->cmdq_producer = (before + count) & mask;
+    smmu_write32(regs, SMMU_CMDQ_PROD, smmu->cmdq_producer);
+
+    uint32_t consumed = 0;
+    for (iter = 0; iter < SMMU_POLL_LIMIT; ++iter) {
+        platform->read_barrier(platform->context);
+        cons = smmu_read32(regs, SMMU_CMDQ_CONS);
+        if ((cons & SMMU_CMDQ_CONS_ERR) ||
+            ((smmu_read32(regs, SMMU_GERROR) ^ smmu_read32(regs, SMMU_GERRORN)) & SMMU_CMDQ_GERROR) ||
+            !(smmu_read32(regs, SMMU_CR0ACK) & SMMU_CR0ACK_CMDQEN))
+            goto fail;
+        uint32_t progress = ((cons & mask) - before) & mask;
+        if (progress == count) return KIRA_SMMU_OK;
+        if (progress < consumed || progress > count) goto fail;
+        consumed = progress;
+        if (platform->delay)
+            platform->delay(platform->context);
+    }
+    rc = KIRA_SMMU_TIMEOUT;
+fail:
+    smmu->cmdq_failed = 1;
+    return rc;
+}
+
+static int smmu_cmd_sync(struct kira_smmu *smmu, const struct kira_smmu_platform *platform)
+{
+    if (__atomic_exchange_n(&smmu->cmdq_lock, 1, __ATOMIC_ACQUIRE)) return KIRA_SMMU_BUSY;
+    int rc = smmu_cmd_transaction(smmu, platform, 0, 0);
+    __atomic_store_n(&smmu->cmdq_lock, 0, __ATOMIC_RELEASE);
+    return rc;
+}
+
+static int smmu_usable_queue(const struct kira_smmu *smmu,
+                             const struct kira_smmu_platform *platform)
+{
+    return smmu && smmu->enabled && smmu->registers && smmu->cmdq &&
+        smmu->queue_entries == SMMU_QUEUE_ENTRIES && platform &&
+        platform->read_barrier && platform->write_barrier;
+}
+
+int kira_smmu_v3_sync(struct kira_smmu *smmu, const struct kira_smmu_platform *platform)
+{
+    return smmu_usable_queue(smmu, platform) ? smmu_cmd_sync(smmu, platform) : KIRA_SMMU_INVALID;
+}
+
+int kira_smmu_v3_set_deny(struct kira_smmu *smmu, const struct kira_smmu_platform *platform,
+                          uint32_t sid, int valid)
+{
+    if (!smmu_usable_queue(smmu, platform) || !smmu->stream_table ||
+        sid >= smmu->stream_id_limit || (valid != 0 && valid != 1))
+        return KIRA_SMMU_INVALID;
+    if (__atomic_exchange_n(&smmu->cmdq_lock, 1, __ATOMIC_ACQUIRE))
+        return KIRA_SMMU_BUSY;
+
+    int rc = KIRA_SMMU_HARDWARE_ERROR;
+    if (smmu->cmdq_failed) goto done;
+    uint64_t *ste = (uint64_t *)smmu->stream_table + 8u * sid;
+    uint64_t old = ste[0], wanted = valid ? SMMU_STE_DENY_VALID : 0;
+    uint64_t cfg = SMMU_CMD_CFGI_STE | (uint64_t)sid << 32;
+    rc = KIRA_SMMU_INVALID;
+    if (old & ~SMMU_STE_DENY_VALID) goto done;
+    for (unsigned i = 1; i < 8; ++i) if (ste[i]) goto done;
+
+    /* IHI 0070 G.b §§3.21.4 and 4.3.1: complete invalidation before
+       publishing a valid entry, and fence again after the V-bit update. */
+    if (wanted && !old) {
+        rc = smmu_cmd_transaction(smmu, platform, cfg, SMMU_CFGI_STE_LEAF);
+        if (rc != KIRA_SMMU_OK) goto done;
+    }
+    if (wanted != old) {
+        __atomic_store_n(&ste[0], wanted, __ATOMIC_RELEASE);
+        if (platform->clean_cache)
+            platform->clean_cache(platform->context, ste, 8u * sizeof *ste);
+        platform->write_barrier(platform->context);
+    }
+    rc = smmu_cmd_transaction(smmu, platform, cfg, SMMU_CFGI_STE_LEAF);
+done:
+    __atomic_store_n(&smmu->cmdq_lock, 0, __ATOMIC_RELEASE);
+    return rc;
+}
+
 int kira_smmu_v3_enable(struct kira_smmu *smmu,
                         const struct kira_smmu_platform *platform)
 {
@@ -339,9 +467,12 @@ int kira_smmu_v3_enable(struct kira_smmu *smmu,
     int rc;
 
     if (!smmu || !platform || !smmu->registers ||
-        !smmu->cmdq || !smmu->evtq)
+        !smmu->cmdq || !smmu->evtq || smmu->queue_entries != SMMU_QUEUE_ENTRIES ||
+        !platform->read_barrier || !platform->write_barrier)
         return KIRA_SMMU_INVALID;
 
+    if (smmu->cmdq_failed)
+        return KIRA_SMMU_HARDWARE_ERROR;
     if (smmu->enabled)
         return KIRA_SMMU_OK;
 
@@ -350,9 +481,12 @@ int kira_smmu_v3_enable(struct kira_smmu *smmu,
     rc = smmu_wait_mask(smmu, SMMU_CR0ACK,
                         SMMU_CR0ACK_SMMUEN | SMMU_CR0ACK_EVENTQEN |
                         SMMU_CR0ACK_CMDQEN, 0, platform);
-    if (rc != KIRA_SMMU_OK)
+    if (rc != KIRA_SMMU_OK) {
+        smmu->cmdq_failed = 1;
         return rc;
+    }
 
+    smmu->cmdq_producer = 0;
     queue_base = (smmu->cmdq_physical & SMMU_QUEUE_BASE_ADDR_MASK) |
                  SMMU_QUEUE_LOG2;
     smmu_write64(smmu->registers, SMMU_CMDQ_BASE, queue_base);
@@ -382,7 +516,10 @@ int kira_smmu_v3_enable(struct kira_smmu *smmu,
                         SMMU_CR0ACK_SMMUEN,
                         SMMU_CR0ACK_CMDQEN | SMMU_CR0ACK_EVENTQEN |
                         SMMU_CR0ACK_SMMUEN, platform);
+    if (rc == KIRA_SMMU_OK)
+        rc = smmu_cmd_sync(smmu, platform);
     if (rc != KIRA_SMMU_OK) {
+        smmu->cmdq_failed = 1;
         smmu_write32(smmu->registers, SMMU_CR0, 0);
         return rc;
     }
@@ -407,5 +544,6 @@ int kira_smmu_v3_disable(struct kira_smmu *smmu,
         return rc;
 
     smmu->enabled = 0;
+    smmu->cmdq_failed = 0;
     return KIRA_SMMU_OK;
 }

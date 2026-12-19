@@ -280,12 +280,14 @@ int kira_vtd_domain_create(struct kira_vtd_domain *domain,
     return KIRA_VTD_OK;
 }
 
-int kira_vtd_domain_map_4k(struct kira_vtd_domain *domain,
-                           uint64_t iova, uint64_t physical,
-                           uint32_t permissions,
-                           const struct kira_vtd_platform *platform)
+int kira_vtd_domain_map_4k_tracked(struct kira_vtd_domain *domain,
+                                   uint64_t iova, uint64_t physical,
+                                   uint32_t permissions,
+                                   const struct kira_vtd_platform *platform,
+                                   int *published)
 {
     int rc;
+    if (published) *published = 0;
 
     if (!domain || !domain->active || !platform ||
         (iova & 0xfffu) || (physical & 0xfffu) ||
@@ -297,8 +299,17 @@ int kira_vtd_domain_map_4k(struct kira_vtd_domain *domain,
     if (rc != KIRA_VTD_OK)
         return rc;
 
+    if (published) *published = 1;
     vtd_barrier(platform);
     return kira_vtd_invalidate_iotlb(domain->unit, platform);
+}
+
+int kira_vtd_domain_map_4k(struct kira_vtd_domain *domain,
+                           uint64_t iova, uint64_t physical,
+                           uint32_t permissions,
+                           const struct kira_vtd_platform *platform)
+{
+    return kira_vtd_domain_map_4k_tracked(domain, iova, physical, permissions, platform, 0);
 }
 
 int kira_vtd_domain_unmap_4k(struct kira_vtd_domain *domain,
