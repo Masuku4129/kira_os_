@@ -4,27 +4,12 @@
    Обмен - синхронный, по одной команде (очередь управления), как у остальных драйверов virtio. */
 #include "virtio.h"
 #include "virtio_gpu.h"
+#include "virtio_gpu_wire.h"
 #include "fb.h"
 #include "uart.h"
 #include "spinlock.h"
 
 #define VIRTIO_GPU_DEVICE 0x1050           /* 0x1040 + 16 */
-
-enum {
-    CMD_GET_DISPLAY_INFO = 0x0100, CMD_RESOURCE_CREATE_2D, CMD_RESOURCE_UNREF, CMD_SET_SCANOUT, CMD_RESOURCE_FLUSH,
-    CMD_TRANSFER_TO_HOST_2D, CMD_RESOURCE_ATTACH_BACKING,
-    RESP_OK_NODATA = 0x1100, RESP_OK_DISPLAY_INFO = 0x1101
-};
-#define FORMAT_B8G8R8X8 2                   /* байты B, G, R, X - то же, что 0x00RRGGBB в памяти little-endian */
-
-typedef struct { uint32_t type, flags; uint64_t fence; uint32_t ctx, pad; } hdr_t;
-typedef struct { uint32_t x, y, w, h; } rect_t;
-typedef struct { hdr_t h; struct { rect_t r; uint32_t enabled, flags; } mode[16]; } disp_info_t;
-typedef struct { hdr_t h; uint32_t res, format, width, height; } create_t;
-typedef struct { hdr_t h; uint32_t res, n; uint64_t addr; uint32_t len, pad; } attach_t;
-typedef struct { hdr_t h; rect_t r; uint32_t scanout, res; } scanout_t;
-typedef struct { hdr_t h; rect_t r; uint64_t off; uint32_t res, pad; } transfer_t;
-typedef struct { hdr_t h; rect_t r; uint32_t res, pad; } flush_t;
 
 static virtio_dev_t dev;
 static virtq_t ctrl;
@@ -36,26 +21,26 @@ static int up;
 
 static uint32_t send(uint32_t len, uint32_t rlen) {
     virtq_buf_t b[2] = { { cmd_phys, len, 0 }, { resp_phys, rlen, 1 } };
-    ((hdr_t*)resp)->type = 0;
+    ((vgpu_hdr_t*)resp)->type = 0;
     if (virtq_run(&ctrl, b, 2) != 0) return 0;
-    return ((hdr_t*)resp)->type;
+    return ((vgpu_hdr_t*)resp)->type;
 }
-
-static void zero(void* p, unsigned n) { uint8_t* b = (uint8_t*)p; while (n--) *b++ = 0; }
 
 /* Изменённая область кадра - устройству: перенос из подложки и показ. Вызывается после сборки кадра. */
 static void gpu_flush(int x, int y, int w, int h) {
     if (!up || w <= 0 || h <= 0) return;
     uint64_t f = spin_lock_irqsave(&lk);
-    transfer_t* t = (transfer_t*)cmd; zero(t, sizeof *t);
-    t->h.type = CMD_TRANSFER_TO_HOST_2D; t->r = (rect_t){ (uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h };
-    t->off = ((uint64_t)y * W + (uint64_t)x) * 4; t->res = 1;
-    uint32_t r = send(sizeof *t, sizeof(hdr_t));
-    flush_t* fl = (flush_t*)cmd; zero(fl, sizeof *fl);
-    fl->h.type = CMD_RESOURCE_FLUSH; fl->r = (rect_t){ (uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h }; fl->res = 1;
-    if (r == RESP_OK_NODATA) r = send(sizeof *fl, sizeof(hdr_t));
+    vgpu_transfer_t* t = (vgpu_transfer_t*)cmd;
+    vgpu_transfer_2d(t, 1, (uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h,
+                     ((uint64_t)y * W + (uint64_t)x) * 4);
+    uint32_t r = send(sizeof *t, sizeof(vgpu_hdr_t));
+    if (r == VGPU_OK_NODATA) {
+        vgpu_flush_t* fl = (vgpu_flush_t*)cmd;
+        vgpu_flush_2d(fl, 1, (uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h);
+        r = send(sizeof *fl, sizeof(vgpu_hdr_t));
+    }
     spin_unlock_irqrestore(&lk, f);
-    if (r != RESP_OK_NODATA) { up = 0; uart_print("[KIRA GPU] virtio-gpu stopped answering: the screen is frozen, the system keeps running.\n"); }
+    if (r != VGPU_OK_NODATA) { up = 0; uart_print("[KIRA GPU] virtio-gpu stopped answering: the screen is frozen, the system keeps running.\n"); }
 }
 
 int virtio_gpu_probe(void) {
@@ -70,9 +55,9 @@ int virtio_gpu_probe(void) {
     resp = (uint8_t*)virtio_dma_alloc(4096, &resp_phys);
     if (!cmd || !resp) { virtio_fail(&dev); return -3; }
 
-    disp_info_t* di = (disp_info_t*)resp;
-    zero(cmd, sizeof(hdr_t)); ((hdr_t*)cmd)->type = CMD_GET_DISPLAY_INFO;
-    if (send(sizeof(hdr_t), sizeof *di) != RESP_OK_DISPLAY_INFO) { virtio_fail(&dev); return -4; }
+    vgpu_info_t* di = (vgpu_info_t*)resp;
+    vgpu_get_display_info((vgpu_hdr_t*)cmd);
+    if (send(sizeof(vgpu_hdr_t), sizeof *di) != VGPU_OK_DISPLAY_INFO) { virtio_fail(&dev); return -4; }
     W = di->mode[0].r.w; H = di->mode[0].r.h;
     if (!di->mode[0].enabled || W < 320 || H < 200) { W = 1024; H = 768; }   /* экран не задан хозяином - обычный */
     if (W > 4096) W = 4096;
@@ -83,19 +68,18 @@ int virtio_gpu_probe(void) {
     uint8_t* fbm = (uint8_t*)virtio_dma_alloc(W * H * 4, &fb_phys);   /* подложка: непрерывная, видна устройству */
     if (!fbm) { virtio_fail(&dev); return -5; }
 
-    create_t* c = (create_t*)cmd; zero(c, sizeof *c);
-    c->h.type = CMD_RESOURCE_CREATE_2D; c->res = 1; c->format = FORMAT_B8G8R8X8; c->width = W; c->height = H;
-    attach_t* a; scanout_t* s;
-    int ok = send(sizeof *c, sizeof(hdr_t)) == RESP_OK_NODATA;
+    vgpu_create_t* c = (vgpu_create_t*)cmd;
+    vgpu_create_2d(c, 1, W, H);
+    int ok = send(sizeof *c, sizeof(vgpu_hdr_t)) == VGPU_OK_NODATA;
     if (ok) {
-        a = (attach_t*)cmd; zero(a, sizeof *a);
-        a->h.type = CMD_RESOURCE_ATTACH_BACKING; a->res = 1; a->n = 1; a->addr = fb_phys; a->len = W * H * 4;
-        ok = send(sizeof *a, sizeof(hdr_t)) == RESP_OK_NODATA;
+        vgpu_attach_t* a = (vgpu_attach_t*)cmd;
+        vgpu_attach_backing(a, 1, fb_phys, W * H * 4);
+        ok = send(sizeof *a, sizeof(vgpu_hdr_t)) == VGPU_OK_NODATA;
     }
     if (ok) {
-        s = (scanout_t*)cmd; zero(s, sizeof *s);
-        s->h.type = CMD_SET_SCANOUT; s->r = (rect_t){ 0, 0, W, H }; s->scanout = 0; s->res = 1;
-        ok = send(sizeof *s, sizeof(hdr_t)) == RESP_OK_NODATA;
+        vgpu_scanout_t* s = (vgpu_scanout_t*)cmd;
+        vgpu_set_scanout(s, 1, 0, W, H);
+        ok = send(sizeof *s, sizeof(vgpu_hdr_t)) == VGPU_OK_NODATA;
     }
     if (!ok) { uart_print("[KIRA GPU] virtio-gpu refused the 2D resource.\n"); virtio_fail(&dev); return -6; }
     up = 1;
