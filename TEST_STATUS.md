@@ -47,3 +47,11 @@ cc -O1 -g -Wall -Werror -DKIRA_HOST_TEST -I. -Iarch/x86_64 -no-pie \
 - AArch64: на `52d5ce08` EL2/8 SMP прошёл, а `arm64-cc` остановился на отказе загрузить настоящий ARM64 KCC после x86-64 сборки. Препроцессор использовал корневой `manifest.h`. Тест `build_manifest_order_test.sh` RED на старом include, GREEN после изменения; новая сборка ARM64 без удаления x86-манифеста прошла, `arm64-cc` и `arm64-el2-8cpu` в QEMU прошли повторно. Проверка подписи/бинарных файлов не обходилась.
 - Хостовые PMM x86 и ARM64, scheduler и KOBJ/IPC прошли. Проверялись соответствующие модульные тесты, не полная изоляция системы.
 - Локальная настоящая UEFI загрузка до следующего патча: FAIL в Debian OVMF, после чтения INITRD до входа в ядро. Требуется повтор на исправленном UEFI.
+
+### Реальная загрузка UEFI в QEMU, L/M/N
+
+- RED на Debian OVMF 2025.02, QEMU 10.0.13: с INITRD загрузчик дошёл до BootInfo и получил `EFI_BUFFER_TOO_SMALL`; без INITRD наблюдался `EFI_INVALID_PARAMETER`. Дизассемблирование показало несогласованный ABI прямых вызовов GNU-EFI SetMem/CopyMem.
+- GREEN: `KIRA_UEFI_REQUIRE=1 bash tests/uefi_boot_test.sh` (GPT/ESP, 17-байтовый INITRD, передача BootInfo, native RSDP, W^X и консоль); второй QEMU запуск без INITRD достиг BootInfo и консоли.
+- Символы: `nm -u` старого loader.o показывает SetMem и CopyMem; новый loader.o не имеет прямых ссылок на эти ABI-зависимые символы. Контракт внесён в хостовый тест. Не утверждаем загрузку на реальном ПК.
+- Полный `bash tests/run_host_tests.sh` локально остановился на LeakSanitizer: трассируемая среда не даёт ему завершиться. Проверки в GitHub оставлены включёнными.
+- `bash tests/kcc/selfhost.sh`: три одинаковых x86-64 стадии по 696560 байт и 88 побайтных сравнений, PASS под хост-загрузчиком. Скрипт сообщил, что вложенный каталог `kcc/include/bsd` пропущен на подготовке сравнительного корпуса; этот PASS не свидетельствует о BSD-заголовках.
