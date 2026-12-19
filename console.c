@@ -6,7 +6,7 @@
 #include "input.h"
 #include "proc.h"
 #include "progs.h"
-#include "wasm_deadline.h"
+#include "include/wasm_deadline.h"
 #include "life.h"
 #include "gfxsrv.h"
 #include "experience.h"

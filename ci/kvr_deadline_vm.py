@@ -27,10 +27,14 @@ def exercise(g, result, arch):
     engine = rb"wasm: x86-64 native code, \d+ bytes \(JIT\)" if arch == "x86" \
         else rb"wasm: interpreter mode"
 
-    def run(command, code):
+    def run(command, code, budget=None):
         start = g.command(command + " " + MODULE)
         pid = int(g.expect(SPAWN, start)[1])
         mode = g.expect(engine, start)
+        accepted = re.findall(rb"wasm: execution budget ms=(\d+)", g.data[start:start + mode.start()])
+        expected = [] if budget is None else [str(budget).encode()]
+        if accepted != expected:
+            raise RuntimeError(f"runtime budget {accepted!r} did not match launcher {expected!r}")
         begin = start + mode.end() + g.expect(BEGIN, start + mode.end()).end()
         data = {"pid": pid, "code": code}
         if code:
@@ -52,10 +56,10 @@ def exercise(g, result, arch):
         return data
 
     result["unbounded"] = run("wasm", 0)
-    result["ample"] = run("wasm-timeout 6000", 0)
+    result["ample"] = run("wasm-timeout 6000", 0, 6000)
     baseline = g.settled()
     result["baseline"] = dict(zip(FIELDS, baseline))
-    result["timed_out"] = run(f"wasm-timeout {TIMEOUT_MS}", 124)
+    result["timed_out"] = run(f"wasm-timeout {TIMEOUT_MS}", 124, TIMEOUT_MS)
     result["after_timeout"] = dict(zip(FIELDS, g.settled(baseline)))
     result["fresh"] = run("wasm", 0)
     result["after_fresh"] = dict(zip(FIELDS, g.settled(baseline)))

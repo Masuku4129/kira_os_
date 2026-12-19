@@ -13,7 +13,7 @@
 /* Передать код гостя ядру и сохранить обычный путь завершения процесса. */
 #define KIRA_ENTRY_USE_UMAIN_STATUS
 #include "kira.h"
-#include "../wasm_deadline.h"
+#include "../include/wasm_deadline.h"
 KIRA_ENTRY()
 
 /* ---------- вещественные: значения на стеке - биты (f32 - младшие 32) ---------- */
@@ -1144,14 +1144,17 @@ oob:
 int umain(void) {
     char path[128];
     if (k_grant_name(path, sizeof path) <= 0) { say("wasm: usage: wasm /path/module.wasm (or double click in Files)\n"); return 1; }
-#ifdef __KIRA__
+    deadline_ns = deadline_start_ns = 0;
+    deadline_hit = 0;
     char budget[6];
     const i64 length = k_args(budget, sizeof budget);
     if (length < 0 || (length && !(deadline_ns = 1000000ull *
             wasm_deadline_parse_ms(budget, (unsigned)length)))) {
         say("wasm: invalid execution deadline\n"); return 1;
     }
-#endif
+    if (deadline_ns) {
+        say("wasm: execution budget ms="); say_u(deadline_ns / 1000000ull); say("\n");
+    }
     i64 sz = k_grant_size();
     if (sz <= 0 || sz > (8 << 20)) { say("wasm: module not readable or larger than 8 MB\n"); return 1; }
     u8* buf = (u8*)alloc((u64)sz);
