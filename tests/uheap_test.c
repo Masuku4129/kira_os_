@@ -9,6 +9,42 @@ static int fails;
 #define MB 1024ULL
 #define GB (1024ULL * 1024)
 
+typedef struct {
+    uint64_t base;
+    uint32_t mapped, budget, undone;
+} heap_fixture_t;
+
+static int budget_map(void* context, uint64_t va) {
+    heap_fixture_t* f = context;
+    CHECK(va == f->base + (uint64_t)f->mapped * 4096);
+    if (!f->budget) return -1;
+    f->budget--;
+    f->mapped++;
+    return 0;
+}
+
+static void undo_mapping(void* context, uint64_t va, uint32_t pages) {
+    heap_fixture_t* f = context;
+    CHECK(va == f->base && pages == f->mapped);
+    f->budget += pages;
+    f->undone += pages;
+    f->mapped -= pages;
+}
+
+static void check_growth(void) {
+    uint32_t committed = 7;
+    uint64_t start = UHEAP_VA + 7 * 4096;
+    heap_fixture_t f = { .base = start };
+    CHECK(uheap_commit(&committed, 4, &f, budget_map, undo_mapping) == UHEAP_E_MEM);
+    CHECK(committed == 7 && !f.mapped && !f.undone);
+    f.budget = 3;
+    CHECK(uheap_commit(&committed, 4, &f, budget_map, undo_mapping) == UHEAP_E_MEM);
+    CHECK(committed == 7 && !f.mapped && f.undone == 3 && f.budget == 3);
+    f.budget = 4;
+    CHECK(uheap_commit(&committed, 4, &f, budget_map, undo_mapping) == (int64_t)start);
+    CHECK(committed == 11 && f.mapped == 4 && f.undone == 3 && !f.budget);
+}
+
 int main(void) {
     CHECK(UHEAP_VA % 4096 == 0);
     CHECK(UHEAP_VA >= 0x8001000000ULL + 800ULL * 600 * 4);                    /* выше окна графических поверхностей */
@@ -53,6 +89,7 @@ int main(void) {
     CHECK(uheap_check(0, 1000, 100 * MB, 64 * GB) == UHEAP_E_MEM);
     CHECK(uheap_check(0, 1000, 5 * GB, 64 * GB) == UHEAP_OK);
 
+    check_growth();
     if (fails) { printf("uheap: %d FAILED\n", fails); return 1; }
     printf("uheap: machine-dependent quota and reserve, argument, quota, memory and overflow checks passed\n");
     return 0;

@@ -75,6 +75,21 @@ int main(void) {
     CHECK(pmm_get_free_memory_kb() == 0);
     if (crossing) CHECK(pmm_free_contiguous(crossing, 6) == 0);
     CHECK(pmm_get_free_memory_kb() == 24);
+    /* Exhaust a small RAM map, then recover every page and allocate again. */
+    pmm_arm_init(narrow_ram, 1, narrow_base, narrow_base + 8 * PMM_PAGE_SIZE, map, 0, 0);
+    uint64_t all[8];
+    for (unsigned i = 0; i < 8; i++) {
+        all[i] = pmm_alloc_page();
+        CHECK(all[i] == narrow_base + i * PMM_PAGE_SIZE);
+    }
+    CHECK(pmm_get_free_memory_kb() == 0);
+    CHECK(pmm_alloc_page() == 0 && pmm_alloc_contiguous(2) == 0);
+    for (unsigned i = 0; i < 8; i++) CHECK(pmm_free_page(all[i]) == 0);
+    CHECK(pmm_get_free_memory_kb() == 32);
+    uint64_t recovered = pmm_alloc_contiguous(8);
+    CHECK(recovered == narrow_base);
+    if (recovered) CHECK(pmm_free_contiguous(recovered, 8) == 0);
+    CHECK(pmm_get_free_memory_kb() == 32);
     puts(fails ? "pmm_arm: FAIL" : "pmm_arm: reserved pages, range rounding, atomic free and high-first allocation PASS");
     return fails != 0;
 }

@@ -46,6 +46,40 @@ int main(void) {
     unsigned base_pages = given();                         // таблица владения
     heap_stats_t s;
 
+    /* Trim releases cached empty slabs, not live blocks. */
+    CHECK(heap_trim() == 0);
+    uint8_t* live = kmalloc(16);
+    void* cold_a = kmalloc(700);
+    void* cold_b = kmalloc(2000);
+    CHECK(live && cold_a && cold_b);
+    if (!live || !cold_a || !cold_b) return 1;
+    memset(live, 0xA7, 16);
+    kfree(cold_a);
+    kfree(cold_b);
+    unsigned before_trim = given();
+    CHECK(heap_trim() == 2);
+    CHECK(given() == before_trim - 2 && given() == base_pages + 1);
+    CHECK(heap_trim() == 0 && kmalloc_usable(live) == 16);
+    for (unsigned i = 0; i < 16; i++) CHECK(live[i] == 0xA7);
+
+    /* Allocation failure leaves the caller's original allocation intact. */
+    unsigned before_growth = given();
+    limit = before_growth;
+    CHECK(krealloc(live, 3 * PMM_PAGE_SIZE) == 0);
+    CHECK(given() == before_growth && kmalloc_usable(live) == 16);
+    for (unsigned i = 0; i < 16; i++) CHECK(live[i] == 0xA7);
+    heap_get_stats(&s);
+    CHECK(s.used_blocks == 1 && s.used_bytes == 16 && s.large_pages == 0);
+    limit = POOL;
+    uint8_t* grown = krealloc(live, 3 * PMM_PAGE_SIZE);
+    CHECK(grown != 0);
+    if (!grown) return 1;
+    for (unsigned i = 0; i < 16; i++) CHECK(grown[i] == 0xA7);
+    kfree(grown);
+    CHECK(heap_trim() == 1 && given() == base_pages);
+    heap_get_stats(&s);
+    CHECK(s.used_blocks == 0 && s.used_bytes == 0 && s.slab_pages == 0 && s.large_pages == 0);
+
     // выравнивание и полезный размер у всех классов и у крупных блоков
     for (size_t sz = 1; sz <= 9000; sz += (sz < 64 ? 1 : 37)) {
         void* p = kmalloc(sz);

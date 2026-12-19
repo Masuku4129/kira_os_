@@ -12,6 +12,7 @@
 #include "life.h"
 #include "mind_sys.h"
 #include "heap.h"
+#include "vmm.h"
 #include "immune.h"
 #include "sched.h"
 #include "fscmd.h"
@@ -122,6 +123,10 @@ uint32_t pmm_get_total_memory_kb(void) { return 0; }
 uint64_t pmm_alloc_page(void) { return 0; }
 int pmm_free_page(uint64_t p) { (void)p; return -1; }
 int vmm_translate(uint64_t v, uint64_t* p) { (void)v; (void)p; return -1; }
+uint64_t vmm_space_create(void) { return 0; }
+int vmm_space_map(uint64_t r, uint64_t v, uint64_t p, uint64_t f) { (void)r; (void)v; (void)p; (void)f; return -1; }
+int vmm_space_take(uint64_t r, uint64_t v, uint64_t* p) { (void)r; (void)v; (void)p; return -1; }
+unsigned vmm_space_destroy(uint64_t r) { (void)r; return 0; }
 int immune_verify_self(void) { return 0; }
 uint32_t immune_antibody_count(void) { return 0; }
 uint32_t immune_quarantine_count(void) { return 0; }
@@ -139,6 +144,8 @@ static void reset(void) { outn = 0; out[0] = 0; sern = 0; serial[0] = 0; }
 int main(void) {
     feed("");                                           /* первый вызов показывает приглашение */
     CHECK(has("кира> "));
+    reset(); feed("memstat\n");
+    CHECK(has("memstat: free_kib=0 used_blocks=0 used_bytes=0 slab_pages=0 large_pages=0"));
     /* hw: профиль железа печатается командой, без запуска программ */
     hw_init(4, 8ULL * 1024 * 1024);
     spawned = -1; reset(); feed("hw\n");

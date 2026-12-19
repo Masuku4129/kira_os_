@@ -60,6 +60,8 @@ unsigned vmm_space_destroy(uint64_t root);             // число освоб�
 // Снять отображение страницы в пространстве root (страница не освобождается). TLB не трогает: после снятия
 // вызывающий обязан сделать vmm_tlb_shootdown - пространство может быть загружено на других ядрах.
 int      vmm_space_unmap(uint64_t root, uint64_t va);
+// Same removal operation, with optional return of the backing physical page.
+int      vmm_space_take(uint64_t root, uint64_t va, uint64_t* physical_addr);
 // Сбросить записи TLB [va, va + pages*4096) пространства root на всех ядрах, где оно загружено (межъядерное
 // прерывание и ожидание ответа). Вызывать с включёнными прерываниями и без спин-замков (реализация - smp.c).
 void     vmm_tlb_shootdown(uint64_t root, uint64_t va, uint32_t pages);

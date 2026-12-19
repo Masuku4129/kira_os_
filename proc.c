@@ -1,4 +1,5 @@
 #include "proc.h"
+#include "kernel.h"
 #include "proc_pid.h"
 #include "net.h"
 #include "audio.h"
@@ -248,6 +249,29 @@ static volatile int heap_restrict;      /* 0 - обычно; 2 - Разум ви
 
 void proc_set_heap_restrict(int level) { heap_restrict = level; }
 
+static int heap_map_page(void* context, uint64_t va) {
+    proc_t* p = context;
+    return map_fresh(p->root, va, VMM_WRITE | VMM_NOEXEC, 0, 0);
+}
+
+static void heap_rollback(void* context, uint64_t start, uint32_t pages) {
+    proc_t* p = context;
+    uint64_t physical[16];
+    while (pages) {
+        uint32_t n = pages < 16 ? pages : 16;
+        for (uint32_t i = 0; i < n; i++)
+            if (vmm_space_take(p->root, start + (uint64_t)i * 4096ULL, &physical[i]) != 0)
+                kernel_panic("missing page in heap growth rollback");
+        /* A backing page cannot re-enter PMM until every CPU dropped the mapping. */
+        vmm_tlb_shootdown(p->root, start, n);
+        for (uint32_t i = 0; i < n; i++)
+            if (pmm_free_page(physical[i]) != 0)
+                kernel_panic("unable to return heap page during rollback");
+        pages -= n;
+        start += (uint64_t)n * 4096ULL;
+    }
+}
+
 static int64_t heap_grow_locked(proc_t* p, uint64_t pages) {
     uint64_t free_kb = pmm_get_free_memory_kb();
     if (heap_restrict >= 2) free_kb /= 2;     /* запас ядра проверяется против половины свободной памяти */
@@ -256,13 +280,7 @@ static int64_t heap_grow_locked(proc_t* p, uint64_t pages) {
         if (rc == UHEAP_E_QUOTA || rc == UHEAP_E_MEM) life_note("deny-hp", p->name, (int)pages);
         return rc;
     }
-    uint64_t start = UHEAP_VA + (uint64_t)p->heap_pages * 4096ULL;
-    for (uint64_t i = 0; i < pages; i++) {
-        /* Если память кончилась на середине, уже выданное остаётся у процесса (вернётся при завершении), счётчик честный. */
-        if (map_fresh(p->root, UHEAP_VA + (uint64_t)p->heap_pages * 4096ULL, VMM_WRITE | VMM_NOEXEC, 0, 0) != 0) return UHEAP_E_MEM;
-        p->heap_pages++;
-    }
-    return (int64_t)start;
+    return uheap_commit(&p->heap_pages, (uint32_t)pages, p, heap_map_page, heap_rollback);
 }
 
 /* Окно кода JIT. Ядро не может проверить содержимое байтов, поэтому защита устроена границами: (1) право CAP_JIT есть только у
