@@ -257,6 +257,7 @@ static void save_shot(const char* name) { char p[128]; snprintf(p, sizeof p, "%s
 
 int main(int argc, char** argv) {
     int W = argc > 2 ? atoi(argv[1]) : 1024, H = argc > 2 ? atoi(argv[2]) : 768;   /* разрешение: аргументы */
+    const int spatial_layout = getenv("KIRA_HOST_WALLPAPER") && W >= WM_SPATIAL_MIN_W && H >= WM_SPATIAL_MIN_H;
     if (argc > 2) snprintf(outdir, sizeof outdir, "/tmp/kira_gfx/%dx%d", W, H);
     mkdir("/tmp/kira_gfx", 0777); mkdir(outdir, 0777);
     uint32_t* px = calloc((size_t)W * H, 4);
@@ -288,7 +289,7 @@ int main(int argc, char** argv) {
 
     /* левая панель: закреплённые по умолчанию (файла /var/dock нет) и «+» */
     { int x, y; CHECK(wm_side_center(0, &x, &y) == 0 && wm_side_center(3, &x, &y) == 0 && wm_side_center(4, &x, &y) != 0); }
-    if (getenv("KIRA_HOST_WALLPAPER") && W >= 640) {
+    if (spatial_layout) {
         int x0, x1, y0, y1;
         CHECK(wm_side_center(0, &x0, &y0) == 0 && wm_side_center(1, &x1, &y1) == 0);
         CHECK(x1 > x0 && y0 == y1 && y0 > H - 70 && x0 > WM_SIDE_W);
@@ -386,7 +387,7 @@ int main(int argc, char** argv) {
     const int RX0 = 70, RX1 = 70 + 395 - 10, RY = 38 + 46 + 9, KY = 520 - 12;
     CHECK(!strcmp(e.fm.p[0].path, "/") && !strcmp(e.fm.p[1].path, "/data") && e.fm.p[0].n == 5 && e.fm.p[0].hidden == 1);   /* var скрыт, bin виден (список приложений) */
     CHECK(!strcmp(e.fm.p[0].e[0].name, "bin") && !strcmp(e.fm.p[0].e[1].name, "data") && e.fm.p[0].e[1].dir && !strcmp(e.fm.p[0].e[2].name, "wasm"));
-    if (getenv("KIRA_HOST_WALLPAPER")) {
+    if (spatial_layout) {
         save_shot("files-grid.ppm");
         click_in(w_files, 312, 120); click_in(w_files, 312, 120); run(3);
         explorer_view(&e); CHECK(!strcmp(e.fm.p[0].path, "/data"));
@@ -575,7 +576,17 @@ int main(int argc, char** argv) {
         static uint32_t pq[160 * 100]; int many[40], nm = 0;
         for (int i = 0; i < 40; i++) { char nm_[16]; snprintf(nm_, sizeof nm_, "app%d", i); many[nm++] = wm_create_user(nm_, WM_AUTO, WM_AUTO, 160, 100, pq); }
         run(3);
-        { int x, y; int n2 = 0; while (wm_side_center(n2, &x, &y) == 0) n2++; CHECK(n2 <= WM_SIDE_MAX && n2 > base + 5); CHECK(wm_side_tile() < 44); }
+        {
+            int x, y, n2 = 0;
+            while (wm_side_center(n2, &x, &y) == 0) {
+                CHECK(x >= wm_side_tile() / 2 && x + wm_side_tile() / 2 <= W);
+                CHECK(y >= wm_side_tile() / 2 && y + wm_side_tile() / 2 <= H);
+                n2++;
+            }
+            CHECK(n2 <= WM_SIDE_MAX && n2 > base + 5);
+            if (!spatial_layout || (n2 - 1) * 54 - 10 > W - 2 * WM_SIDE_W - 24)
+                CHECK(wm_side_tile() < 44);
+        }
         save_shot("dock_many.ppm");
         for (int i = 0; i < nm; i++) wm_destroy(many[i]);
         run(3);

@@ -140,7 +140,7 @@ static void damage_win(const win_t* w) {
 static void damage_cursor(void) { damage(cx, cy, cx + CUR_W, cy + CUR_H); }
 static void damage_top(void) {
     damage(0, 0, scr->w, WM_TOP_H);
-    if (image_background && scr->w >= 640 && scr->h >= 480)
+    if (image_background && scr->w >= WM_SPATIAL_MIN_W && scr->h >= WM_SPATIAL_MIN_H)
         damage(0, WM_TOP_H, WM_SIDE_W + 180, scr->h);
 }
 
@@ -163,7 +163,9 @@ static int side_panel_h(void) { return scr->h - WM_TOP_H - 20; }
 #define DOCK_ZONE 170
 static int side_ts = TILE, side_gap = TILE_GAP;     /* текущая плитка и промежуток: сжимаются, если значки не помещаются */
 
-static int bottom_dock(void) { return image_background && scr->w >= 640; }
+static int bottom_dock(void) {
+    return image_background && scr->w >= WM_SPATIAL_MIN_W && scr->h >= WM_SPATIAL_MIN_H;
+}
 static int workspace_bottom(void) { return scr->h - (bottom_dock() ? TILE + 24 : 0); }
 
 static int dock_count(void) {

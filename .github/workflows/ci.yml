@@ -527,7 +527,10 @@ jobs:
             ASAN_OPTIONS=detect_leaks=0 /tmp/kira-display-preview "$width" "$height" 2>&1 | tee -a ci-out/gui-regression.log
           done
           python3 tools/put_spatial_wallpaper.py --extract /tmp/kira-spatial.kwp
-          ASAN_OPTIONS=detect_leaks=0 KIRA_HOST_WALLPAPER=/tmp/kira-spatial.kwp /tmp/kira-display-preview 1280 720 2>&1 | tee -a ci-out/gui-regression.log
+          for resolution in "1024 768" "1280 720" "1920 1080"; do
+            read -r width height <<< "$resolution"
+            ASAN_OPTIONS=detect_leaks=0 KIRA_HOST_WALLPAPER=/tmp/kira-spatial.kwp /tmp/kira-display-preview "$width" "$height" 2>&1 | tee -a ci-out/gui-regression.log
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
