@@ -292,6 +292,10 @@ int main(int argc, char** argv) {
         int x0, x1, y0, y1;
         CHECK(wm_side_center(0, &x0, &y0) == 0 && wm_side_center(1, &x1, &y1) == 0);
         CHECK(x1 > x0 && y0 == y1 && y0 > H - 70 && x0 > WM_SIDE_W);
+        if (H >= 480) {
+            CHECK(wm_tab_center(0, &x0, &y0) == 0 && wm_tab_center(3, &x1, &y1) == 0);
+            CHECK(x0 == x1 && x0 < WM_SIDE_W && y0 > WM_TOP_H && y1 > y0);
+        }
     }
 
     /* разделы: Разум */

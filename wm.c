@@ -138,7 +138,11 @@ static void damage_win(const win_t* w) {
     else damage(w->x - WM_GLOW, w->y - WM_GLOW, w->x + outer_w(w) + WM_GLOW, w->y + outer_h(w) + WM_GLOW);
 }
 static void damage_cursor(void) { damage(cx, cy, cx + CUR_W, cy + CUR_H); }
-static void damage_top(void) { damage(0, 0, scr->w, WM_TOP_H); }
+static void damage_top(void) {
+    damage(0, 0, scr->w, WM_TOP_H);
+    if (image_background && scr->w >= 640 && scr->h >= 480)
+        damage(0, WM_TOP_H, WM_SIDE_W + 180, scr->h);
+}
 
 static int fs_top(void) {
     for (int i = zcount - 1; i >= 0; i--) {
@@ -282,7 +286,20 @@ static int tab_x(int i) {
     return x;
 }
 
+#define NAV_X 16
+#define NAV_TILE 40
+#define NAV_STEP 46
+static int nav_rail(void) { return bottom_dock() && scr->h >= 480; }
+static int nav_y(int i) {
+    return (scr->h - (tab_n * NAV_STEP - (NAV_STEP - NAV_TILE))) / 2 + i * NAV_STEP;
+}
+
 static int tab_hit(int px, int py) {
+    if (nav_rail()) {
+        if (px < NAV_X || px >= NAV_X + NAV_TILE) return -1;
+        for (int i = 0; i < tab_n; i++) if (py >= nav_y(i) && py < nav_y(i) + NAV_TILE) return i;
+        return -1;
+    }
     if (py < 7 || py >= 7 + TAB_H) return -1;
     for (int i = 0; i < tab_n; i++) if (px >= tab_x(i) && px < tab_x(i) + tab_w(i)) return i;
     return -1;
@@ -290,7 +307,8 @@ static int tab_hit(int px, int py) {
 
 int wm_tab_center(int i, int* x, int* y) {
     if (i < 0 || i >= tab_n) return -1;
-    *x = tab_x(i) + tab_w(i) / 2; *y = 7 + TAB_H / 2;
+    if (nav_rail()) { *x = NAV_X + NAV_TILE / 2; *y = nav_y(i) + NAV_TILE / 2; }
+    else { *x = tab_x(i) + tab_w(i) / 2; *y = 7 + TAB_H / 2; }
     return 0;
 }
 
@@ -880,10 +898,10 @@ static void click(int px, int py) {
         if (gets_input(&win[fs])) capture = fs;
         return;
     }
+    int nav = tab_hit(px, py);
+    if (nav >= 0 && ops.tab) { ops.tab(nav); return; }
     if (py < WM_TOP_H) {
-        int t = tab_hit(px, py);
-        if (t >= 0 && ops.tab) ops.tab(t);
-        else if (px < 150) wm_launcher_toggle();                                   /* логотип: поиск и запуск */
+        if (px < 150) wm_launcher_toggle();                                   /* логотип: поиск и запуск */
         else if (px >= scr->w - SYS_ZONE_W) { damage_home(); home_open = !home_open; damage_home(); }   /* системная зона: время и состояние - вызов обзора */
         return;
     }
@@ -1178,7 +1196,7 @@ static void draw_topbar(surface_t* c, int ox, int oy) {
     icon_draw(c, ox + 30, y + 20, 30, ICON_BRAIN, TH_CYAN, 1);
     ui_text_smooth(c, ox + 52, y + 8, "ОС Кира", 24, TH_TEXT);
     int act = active_tab();
-    for (int i = 0; i < tab_n; i++) {
+    for (int i = 0; !nav_rail() && i < tab_n; i++) {
         int tx = tab_x(i) + ox, tw = tab_w(i);
         if (i == act) {
             ui_round_rect(c, tx, y + 7, tw, TAB_H, 7, TH_CYAN, 46);
@@ -1235,6 +1253,30 @@ static int side_state(int i, int top, int* id_out) {
     }
     if (id_out) *id_out = id;
     return st;
+}
+
+static void draw_nav(surface_t* c, int ox, int oy) {
+    if (!nav_rail() || tab_n <= 0) return;
+    static const int glyphs[] = {ICON_HOME, ICON_TERMINAL, ICON_BRAIN, ICON_FOLDER, ICON_MONITOR, ICON_GEAR};
+    int x = NAV_X + ox, top = nav_y(0) + oy;
+    ui_round_rect(c, x - 5, top - 5, NAV_TILE + 10, nav_y(tab_n - 1) - nav_y(0) + NAV_TILE + 10,
+                  14, TH_SPATIAL_GLASS, TH_SPATIAL_GLASS_ALPHA);
+    const int active = active_tab();
+    for (int i = 0; i < tab_n; i++) {
+        int y = nav_y(i) + oy, on = i == active;
+        int glyph = (unsigned)i < sizeof glyphs / sizeof glyphs[0] ? glyphs[i] : ICON_CUBE;
+        if (on || i == tab_hover)
+            ui_round_rect(c, x, y, NAV_TILE, NAV_TILE, 10, TH_SPATIAL_ACCENT, on ? 56 : 30);
+        if (on) ui_round_frame(c, x, y, NAV_TILE, NAV_TILE, 10, TH_SPATIAL_FOCUS, 175);
+        icon_draw(c, x + NAV_TILE / 2, y + NAV_TILE / 2, 22, glyph,
+                  on ? TH_SPATIAL_FOCUS : TH_TEXT_DIM, 0);
+        if (i == tab_hover) {
+            int w = gfx_text_width(tabs[i].label) + 18;
+            if (w > 150) w = 150;
+            ui_round_rect(c, x + NAV_TILE + 10, y + 7, w, 26, 7, TH_BAR0, 250);
+            ui_text_fit(c, x + NAV_TILE + 19, y + 12, tabs[i].label, w - 18, TH_TEXT);
+        }
+    }
 }
 
 static void draw_side(surface_t* c, int ox, int oy) {
@@ -1538,6 +1580,7 @@ static void compose_rect(int fs, int x0, int y0, int x1, int y1) {
     if (fs < 0) {
         if (y0 < WM_TOP_H) draw_topbar(&clip, ox, oy);
         if (x0 < SIDE_AREA_W || (bottom_dock() && y1 > scr->h - DOCK_ZONE)) draw_side(&clip, ox, oy);
+        if (x0 < WM_SIDE_W + 180) draw_nav(&clip, ox, oy);
         if (notice_count) draw_notifications(&clip, ox, oy);
         if (launcher_open) draw_launcher(&clip, ox, oy);
     } else draw_pill(&clip, ox, oy, fs, pill);
