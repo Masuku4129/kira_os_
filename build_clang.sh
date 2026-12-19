@@ -7,7 +7,7 @@
 #   ./build_clang.sh --no-run   только собрать
 #   ./build_clang.sh --vnc --xhci --hub --flash   собрать и запустить с USB-хабом и флешкой (см. run_qemu.sh)
 #   ./build_clang.sh --android  собрать и положить kira.iso и kira_disk.img в Download телефона (для Limbo x86):
-#                               диск в Download обновляется на месте - /bin новый, опыт (/var) и файлы программ (/data) сохраняются.
+#                               диск в Download заменяется после успешного обновления копии; /var и /data сохраняются.
 #                               Папку можно задать: KIRA_OUT=/путь ./build_clang.sh --android
 set -e
 
@@ -264,27 +264,35 @@ case "$1" in
     --android)
         OUT="${KIRA_OUT:-/storage/emulated/0/Download}"
         [ -d "$OUT" ] || { echo "[!] Нет папки $OUT (в Termux: termux-setup-storage; в proot - проверьте, что /storage примонтирован)"; exit 1; }
-        cp kira.iso "$OUT/kira.iso"
-        [ -f kira-grub.iso ] && cp kira-grub.iso "$OUT/kira-grub.iso"   # запасной образ на GRUB (основной kira.iso - со своим загрузчиком)
-        if [ -f "$OUT/kira_disk.img" ]; then
-            tools/kfstool "$OUT/kira_disk.img" init >/dev/null
-            for t in $TESTPROGS; do tools/kfstool "$OUT/kira_disk.img" rm /bin/$t >/dev/null 2>&1 || true; done   # убрать тестовые программы прежних версий
+        source tools/android_disk_transaction.sh
+        update_existing_kira_disk() {
+            local disk="$1" t e w h
+            tools/kfstool "$disk" ls / >/dev/null || return 1   # do not format an unknown existing image
+            for t in $TESTPROGS; do tools/kfstool "$disk" rm "/bin/$t" >/dev/null || return 1; done
             # Удалить учебные unsigned EDU-пакеты из ранее собранных образов; пользовательские драйверы не трогать.
             for t in abad eduun edu edunc; do
-                tools/kfstool "$OUT/kira_disk.img" rm /drv/$t.kdrv >/dev/null 2>&1 || true
-                tools/kfstool "$OUT/kira_disk.img" rm /drv/$t.rec >/dev/null 2>&1 || true
+                tools/kfstool "$disk" rm "/drv/$t.kdrv" >/dev/null || return 1
+                tools/kfstool "$disk" rm "/drv/$t.rec" >/dev/null || return 1
             done
-            for e in $UELF; do tools/kfstool "$OUT/kira_disk.img" put /bin/$(basename $e .elf) $e >/dev/null; done
-            for w in build-wasm/*.wasm; do tools/kfstool "$OUT/kira_disk.img" put /wasm/$(basename $w) $w >/dev/null; done
-            for h in kcc/include/*.h; do tools/kfstool "$OUT/kira_disk.img" put /etc/kcc/include/$(basename $h) $h >/dev/null; done
-            tools/put_bsd_inc.sh "$OUT/kira_disk.img"
-            [ -n "$ROOTS_N" ] && tools/kfstool "$OUT/kira_disk.img" put /etc/ssl/roots.der tools/roots.der >/dev/null
-            tools/kfstool "$OUT/kira_disk.img" put /etc/ssl/drivers.index drivers/index.txt >/dev/null
-            echo "[*] Диск $OUT/kira_disk.img обновлён: новые программы в /bin, опыт и данные сохранены."
-        else
-            cp kira.disk "$OUT/kira_disk.img"
-            echo "[*] Диск: $OUT/kira_disk.img (новый)."
-        fi
+            for e in $UELF; do tools/kfstool "$disk" put "/bin/$(basename "$e" .elf)" "$e" >/dev/null || return 1; done
+            for w in build-wasm/*.wasm; do tools/kfstool "$disk" put "/wasm/$(basename "$w")" "$w" >/dev/null || return 1; done
+            for h in kcc/include/*.h; do tools/kfstool "$disk" put "/etc/kcc/include/$(basename "$h")" "$h" >/dev/null || return 1; done
+            tools/put_bsd_inc.sh "$disk" || return 1
+            if [ -n "$ROOTS_N" ]; then
+                tools/kfstool "$disk" put /etc/ssl/roots.der tools/roots.der >/dev/null || return 1
+            fi
+            tools/kfstool "$disk" put /etc/ssl/drivers.index drivers/index.txt >/dev/null
+        }
+        publish_dir=$(mktemp -d -- "$OUT/.kira-publish.XXXXXXXX")
+        trap 'rm -rf -- "$publish_dir"' EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+        cp -- kira.iso "$publish_dir/kira.iso"
+        if [ -f kira-grub.iso ]; then cp -- kira-grub.iso "$publish_dir/kira-grub.iso"; fi
+        stage_android_disk "$OUT/kira_disk.img" kira.disk update_existing_kira_disk
+        mv -fT -- "$publish_dir/kira.iso" "$OUT/kira.iso"
+        if [ -f "$publish_dir/kira-grub.iso" ]; then mv -fT -- "$publish_dir/kira-grub.iso" "$OUT/kira-grub.iso"; fi
+        echo "[*] Диск: $OUT/kira_disk.img (обновление подготовлено на копии)."
         echo "[*] Образ: $OUT/kira.iso ($(( $(stat -c %s kira.iso) / 1024 )) КБ)"
         echo "[*] Limbo x86: CD-ROM = kira.iso, Hard Disk A = kira_disk.img, Boot from = CD-ROM, VGA = std. Подробно - LIMBO.md"
         exit 0 ;;

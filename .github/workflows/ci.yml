@@ -312,6 +312,7 @@ jobs:
       - name: production upgrade image (preserve data, remove unsigned EDU fixtures)
         run: |
           set -euo pipefail
+          bash tests/android_disk_transaction_test.sh tools/kfstool
           mkdir -p ci-out/release
           printf 'KIRA-USER-DATA-PRESERVE\n' > ci-out/release/preserve-before.txt
           tools/kfstool kira.disk put /data/release-preserve.txt ci-out/release/preserve-before.txt
