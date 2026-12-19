@@ -10,7 +10,7 @@
 #include "uart.h"
 #include "cpu.h"
 #include "spinlock.h"
-#include "manifest.h"      /* создаётся сборкой (kfstool manifest) */
+#include <manifest.h>      /* создаётся сборкой (kfstool manifest) */
 #include "heap.h"
 #include "pmm.h"
 #include "mind_sys.h"
