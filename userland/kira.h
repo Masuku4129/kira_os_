@@ -184,7 +184,15 @@ static inline i64 k_udp_recvfrom(i64 s, void* buf, u32 cap, u32 timeout_ms) { re
 /* Строка аргументов запуска (run имя аргументы): длина или < 0. */
 static inline i64 k_args(char* buf, u64 cap) { return ksys(K_ARGS, (u64)buf, cap, 0); }
 
-/* Точка входа: выравнивает стек, вызывает umain, затем exit. */
+/* Точка входа: выравнивает стек, вызывает umain, затем exit.
+   KIRA_ENTRY_USE_UMAIN_STATUS сохраняет код umain вместо исторического 0. */
+#ifdef KIRA_ENTRY_USE_UMAIN_STATUS
+#define KIRA_ENTRY_ARM_STATUS ""
+#define KIRA_ENTRY_X86_STATUS " mov %eax,%edi\n"
+#else
+#define KIRA_ENTRY_ARM_STATUS " mov x0, #0\n"
+#define KIRA_ENTRY_X86_STATUS " xor %edi,%edi\n"
+#endif
 #if defined(__KIRA__) && defined(__x86_64__)
 /* kcc: стартовый код _start даёт сам компилятор (вызывает main, затем выход) */
 #define KIRA_ENTRY() \
@@ -193,10 +201,10 @@ static inline i64 k_args(char* buf, u64 cap) { return ksys(K_ARGS, (u64)buf, cap
 #elif defined(__aarch64__)
 #define KIRA_ENTRY() \
     int umain(void); \
-    __asm__(".section .text.start\n.global _start\n_start:\n mov x9, sp\n and x9, x9, #-16\n mov sp, x9\n mov x29, #0\n bl umain\n mov x0, #0\n mov x8, #2\n svc #0\n1: b 1b\n.text\n");
+    __asm__(".section .text.start\n.global _start\n_start:\n mov x9, sp\n and x9, x9, #-16\n mov sp, x9\n mov x29, #0\n bl umain\n" KIRA_ENTRY_ARM_STATUS " mov x8, #2\n svc #0\n1: b 1b\n.text\n");
 #else
 #define KIRA_ENTRY() \
     int umain(void); \
-    __asm__(".section .text.start\n.global _start\n_start:\n and $-16,%rsp\n call umain\n mov $2,%eax\n xor %edi,%edi\n syscall\n1: jmp 1b\n.text\n");
+    __asm__(".section .text.start\n.global _start\n_start:\n and $-16,%rsp\n call umain\n" KIRA_ENTRY_X86_STATUS " mov $2,%eax\n syscall\n1: jmp 1b\n.text\n");
 #endif
 #endif
