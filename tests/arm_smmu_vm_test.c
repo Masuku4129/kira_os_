@@ -36,6 +36,15 @@ void smoke_main(void) {
     for (unsigned i=0; i<520; ++i) {
         if (kira_smmu_v3_sync(&smmu, &p)) { uart("SMMU repeated command completion FAIL\n"); finish(); }
     }
+    /* There are no attached DMA endpoints: only inspect the owned table and
+       require QEMU to acknowledge the configuration + sync transactions. */
+    const uint32_t sid = 13;
+    if (kira_smmu_v3_set_deny(&smmu, &p, sid, 1)) { uart("SMMU deny publication FAIL\n"); finish(); }
+    const uint64_t *ste = (const uint64_t *)smmu.stream_table + 8u * sid;
+    if (ste[0] != 1) { uart("SMMU deny encoding FAIL\n"); finish(); }
+    for (unsigned i = 1; i < 8; ++i) if (ste[i]) { uart("SMMU deny reserved bits FAIL\n"); finish(); }
+    if (kira_smmu_v3_set_deny(&smmu, &p, sid, 0) || ste[0]) { uart("SMMU deny revocation FAIL\n"); finish(); }
+    uart("SMMUv3 QEMU: deny-only stream entry publish and revoke acknowledged PASS\n");
     if (kira_smmu_v3_disable(&smmu, &p)) { uart("SMMU disable FAIL\n"); finish(); }
     uart("SMMUv3 QEMU: 521 command acknowledgements and confirmed disable PASS\n");
     finish();

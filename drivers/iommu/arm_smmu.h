@@ -70,6 +70,11 @@ int kira_smmu_v3_enable(struct kira_smmu *smmu,
    an enabled queue nor a completed fence authorizes a device. */
 int kira_smmu_v3_sync(struct kira_smmu *smmu,
                       const struct kira_smmu_platform *platform);
+/* Publish or revoke an explicitly deny-only linear STE. Never enables a
+   mapping, bypass, context descriptor or DMA admission. Callers must reserve
+   the SID and serialize controller enable/disable externally. */
+int kira_smmu_v3_set_deny(struct kira_smmu *smmu, const struct kira_smmu_platform *platform,
+                          uint32_t sid, int valid);
 int kira_smmu_v3_disable(struct kira_smmu *smmu,
                          const struct kira_smmu_platform *platform);
 

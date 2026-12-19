@@ -15,6 +15,8 @@ static size_t freed_pages, pool_used;
 static uint64_t next_physical;
 static struct kira_smmu *model;
 static unsigned ack_control, stall_cmd, error_cmd, seen_sync, wrong_cmd;
+static unsigned seen_cfgi, test_sid, stall_sync_after_cfgi;
+static int deny_seen;
 
 static void test_sync_controller(void *context)
 {
@@ -27,10 +29,16 @@ static void test_sync_controller(void *context)
     *ack = *control;
     if (!model || !(*ack & 8u) || (*cons & 0x1ffu) == (*prod & 0x1ffu) || stall_cmd) return;
     const uint64_t *entry = (uint64_t *)model->cmdq + 2u * (*cons & 0xffu);
-    if (entry[0] != 0x2046u || entry[1] != 0) { wrong_cmd++; return; }
     if (error_cmd) { *cons |= 1u << 24; return; }
-    *cons = *prod;
-    seen_sync++;
+    if (entry[0] == (3ull | (uint64_t)test_sid << 32) && entry[1] == 1) {
+        const uint64_t *ste = (const uint64_t *)model->stream_table + 8u * test_sid;
+        deny_seen = (int)ste[0];
+        seen_cfgi++;
+    } else if (entry[0] == 0x2046u && entry[1] == 0) {
+        if (stall_sync_after_cfgi && seen_cfgi >= stall_sync_after_cfgi) return;
+        seen_sync++;
+    } else { wrong_cmd++; return; }
+    *cons = (*cons + 1u) & 0x1ffu;
 }
 
 static void test_write_barrier(void *context) { (void)context; }
@@ -87,6 +95,8 @@ static void reset_test_platform(void)
     fail_alloc_at = misalign_alloc_at = 0;
     model = 0;
     ack_control = stall_cmd = error_cmd = seen_sync = wrong_cmd = 0;
+    seen_cfgi = test_sid = stall_sync_after_cfgi = 0;
+    deny_seen = -1;
     freed_pages = pool_used = 0;
     next_physical = 0x201000u;
     *(uint32_t *)(registers_page + 0x0000u) = 1u;
@@ -181,6 +191,45 @@ int main(void)
     CHECK(kira_smmu_v3_sync(&smmu, &p) == KIRA_SMMU_HARDWARE_ERROR && free_calls == 0);
     CHECK(kira_smmu_v3_disable(&smmu, &p) == KIRA_SMMU_OK && !smmu.enabled);
     puts("arm_smmu: command ACK, ring wrap, stalled/error refusal and confirmed disable (PASS)");
+
+    reset_test_platform();
+    p = platform(); model = &smmu; ack_control = 1; test_sid = 255;
+    CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_set_deny(&smmu, &p, 256, 1) == KIRA_SMMU_INVALID);
+    CHECK(kira_smmu_v3_set_deny(&smmu, &p, 255, 2) == KIRA_SMMU_INVALID);
+    const uint64_t *deny = (const uint64_t *)smmu.stream_table + 8u * test_sid;
+    smmu.cmdq_lock = 1;
+    CHECK(kira_smmu_v3_set_deny(&smmu, &p, 255, 1) == KIRA_SMMU_BUSY && deny[0] == 0);
+    smmu.cmdq_lock = 0;
+    for (unsigned i = 1; i < 253; ++i) CHECK(kira_smmu_v3_sync(&smmu, &p) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_set_deny(&smmu, &p, 255, 1) == KIRA_SMMU_OK);
+    CHECK(deny[0] == 1 && deny_seen == 1 && seen_cfgi == 2 && seen_sync == 255);
+    CHECK(smmu.cmdq_producer == 257 && wrong_cmd == 0);
+    for (unsigned i = 1; i < 8; ++i) CHECK(deny[i] == 0);
+    CHECK(kira_smmu_v3_set_deny(&smmu, &p, 255, 0) == KIRA_SMMU_OK);
+    CHECK(deny[0] == 0 && deny_seen == 0 && seen_cfgi == 3 && seen_sync == 256);
+    /* If only configuration invalidation was consumed, the fence did not finish. */
+    stall_sync_after_cfgi = 1;
+    CHECK(kira_smmu_v3_set_deny(&smmu, &p, 255, 1) == KIRA_SMMU_TIMEOUT);
+    CHECK(deny[0] == 0 && smmu.cmdq_failed && seen_cfgi == 4 && seen_sync == 256);
+    CHECK(kira_smmu_v3_set_deny(&smmu, &p, 255, 1) == KIRA_SMMU_HARDWARE_ERROR);
+    CHECK(free_calls == 0);
+    CHECK(kira_smmu_v3_disable(&smmu, &p) == KIRA_SMMU_OK);
+    stall_sync_after_cfgi = 0;
+    CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_OK);
+    stall_sync_after_cfgi = seen_cfgi + 2u;  /* complete pre-publication fence only */
+    CHECK(kira_smmu_v3_set_deny(&smmu, &p, 255, 1) == KIRA_SMMU_TIMEOUT);
+    CHECK(deny[0] == 1 && smmu.cmdq_failed);
+    CHECK(kira_smmu_v3_set_deny(&smmu, &p, 255, 0) == KIRA_SMMU_HARDWARE_ERROR);
+    CHECK(deny[0] == 1 && free_calls == 0);
+    CHECK(kira_smmu_v3_disable(&smmu, &p) == KIRA_SMMU_OK);
+    stall_sync_after_cfgi = 0;
+    CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_set_deny(&smmu, &p, 255, 0) == KIRA_SMMU_OK);
+    CHECK(deny[0] == 0);
+    CHECK(kira_smmu_v3_disable(&smmu, &p) == KIRA_SMMU_OK);
+    puts("arm_smmu: deny-only STE publish/revoke, ring boundary and incomplete fence (PASS)");
 
     /* Hardware with a narrower SID field must not expose unreachable STEs. */
     reset_test_platform();
