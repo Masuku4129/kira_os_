@@ -491,9 +491,18 @@ int main(int argc, char** argv) {
     CHECK(req_tz == 120 || req_tz == 240);
     MV.mode = 1; MV.fx_user = MIND_FX_AUTO; MV.tz_min = 180; mver++;
     run(3);
-    click_in(w_set, 475, 12 + 5 * 64 + 25); run(1);
+    /* Map content coordinates through fractional zoom for the compact dock layout. */
+    wm_content_origin(w_set, &ox, &oy, &s);
+    int zw = (wm_zoom_percent(w_set) * 16 + 99) / 100;
+    int dstw = (APP_SET_W * zw + 8) / 16, dsth = (APP_SET_H * zw + 8) / 16;
+    int row_y = 12 + 5 * 64 + 25;
+    click(ox + (475 * dstw + APP_SET_W / 2) / APP_SET_W,
+          oy + (row_y * dsth + APP_SET_H / 2) / APP_SET_H);
+    run(1);
     CHECK(saved_boot_profile == 1);
-    click_in(w_set, 370, 12 + 5 * 64 + 25); run(1);
+    click(ox + (370 * dstw + APP_SET_W / 2) / APP_SET_W,
+          oy + (row_y * dsth + APP_SET_H / 2) / APP_SET_H);
+    run(1);
     CHECK(saved_boot_profile == 0);
     save_shot("settings.ppm");
 
