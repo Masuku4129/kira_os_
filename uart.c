@@ -157,6 +157,15 @@ void uart_print(const char* str) {
     irq_restore(f);
 }
 
+int uart_print_record(const char* str, unsigned n) {
+    if (!str || !n || n > UART_RECORD_MAX || str[n - 1] != '\n') return -1;
+    uint64_t f = irq_save();
+    lb_flush(my_line(), emit_line, 0);  /* Preserve the order of earlier partial output. */
+    emit_line(str, n, 0);
+    irq_restore(f);
+    return 0;
+}
+
 // Раз в тик на каждом ядре: хвост строки без перевода строки не должен застрять в буфере.
 void uart_tick_flush(void) {
     percpu_t* c = this_cpu();

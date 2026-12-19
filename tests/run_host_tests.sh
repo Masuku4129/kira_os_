@@ -201,6 +201,10 @@ echo "== core fault isolation decision + per-core log line buffer =="
 $CC $FLAGS -o $T/corefault tests/corefault_test.c corefault.c linebuf.c
 $T/corefault
 
+echo "== UART record boundaries and output ordering =="
+$CC $FLAGS -o $T/uart-record tests/uart_record_test.c linebuf.c
+$T/uart-record
+
 echo "== scaling: size policy and scheduler on 1, 2, 3, 4, 8, 16, 64 cores =="
 $CC $FLAGS -o $T/scale tests/scale_test.c scale.c sched.c percpu.c
 for n in 1 2 3 4 8 16 64 65 128 256; do $T/scale $n; done
