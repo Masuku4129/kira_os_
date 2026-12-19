@@ -2482,6 +2482,9 @@ static Obj *declare_global(Token *nm, Type *ty, const Attr *a, int has_init) {
         o = prev->var;
         if (!prev->var->is_func != !is_fn) kerr_tok(nm, "redefinition of '%.*s' as different kind of symbol", nm->len, nm->s);
         if (!ty_compat(o->ty, ty)) kerr_tok(nm, "conflicting types for '%.*s'", nm->len, nm->s);
+        /* An empty old-style definition has zero parameters, unlike a bare declaration. */
+        if (is_fn && o->body && o->ty->noproto && ty->params)
+            kerr_tok(nm, "prototype for '%.*s' conflicts with parameterless definition", nm->len, nm->s);
         if (o->ty->k == TY_ARRAY && o->ty->alen < 0 && ty->alen >= 0) o->ty = ty;
         if (is_fn && o->ty->noproto && !ty->noproto) o->ty = ty;
         if (is_fn && o->ty->params && ty->params) {
@@ -2834,7 +2837,11 @@ static Node *stmt_(void) {
 static void func_def(Token *nm, Type *ty, Attr *a) {
     Obj *fn = declare_global(nm, ty, a, 0);
     if (fn->body) kerr_tok(nm, "redefinition of '%.*s'", nm->len, nm->s);
-    fn->is_def = 1; fn->ty = ty;
+    if (ty->noproto && fn->ty->params)
+        kerr_tok(nm, "parameterless definition of '%.*s' conflicts with prototype", nm->len, nm->s);
+    fn->is_def = 1;
+    /* Keep an already-declared compatible void prototype at later call sites. */
+    if (!ty->noproto || fn->ty->noproto) fn->ty = ty;
     cur_fn = fn; fn_locals_tail = NULL; nlocals = 0;
     fn_gotos = NULL; fn_labels = NULL; cur_switch = NULL; brk_lbl = cont_lbl = 0;
     fn->locals = NULL; fn->nlabels = 0;
