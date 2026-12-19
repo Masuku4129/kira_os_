@@ -37,9 +37,9 @@ class VmSelectionTests(unittest.TestCase):
         self.assertIn("drvget-bsd", coverage["skipped"])
 
     def test_runner_writes_skip_and_rejects_unknown(self):
-        stub = SimpleNamespace(ALL=[{"name": "boot"}], UNAVAILABLE={"missing-bsd": "fixture fetch failed"})
+        scenario_fixture = SimpleNamespace(ALL=[{"name": "boot"}], UNAVAILABLE={"missing-bsd": "fixture fetch failed"})
         result = {"name": "boot", "ok": True, "seconds": 1}
-        with tempfile.TemporaryDirectory() as out, patch.dict("sys.modules", {"scenarios": stub}):
+        with tempfile.TemporaryDirectory() as out, patch.dict("sys.modules", {"scenarios": scenario_fixture}):
             argv = ["kira_vm", "--out", out, "--scenario", "boot", "--scenario", "missing-bsd", "--scenario", "typo"]
             err = StringIO()
             with (patch("sys.argv", argv), patch.object(kira_vm, "run", return_value=result) as run,
