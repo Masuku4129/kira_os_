@@ -16,7 +16,8 @@ SPAWN = rb"\[KIRA PROC\] pid (\d+) 'wasm' started from ELF:"
 BEGIN = rb"kvr-deadline: begin"
 DONE = rb"kvr-deadline: done"
 STOP = rb"wasm: stopped: execution deadline exceeded"
-ELAPSED = rb"wasm: deadline elapsed ms=(\d+)"
+# Guest.expect sees arbitrary UART chunks; a number is complete only at newline.
+ELAPSED = rb"wasm: deadline elapsed ms=(\d+)\r?\n"
 TIMEOUT_MS = 100
 
 

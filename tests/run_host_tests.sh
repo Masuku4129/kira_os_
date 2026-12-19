@@ -418,6 +418,7 @@ for mode in jit interp; do
 done
 unset WASM_NOJIT
 echo "wasm: WASI subset passed (JIT and interpreter)"
+bash tests/wasm_growth_host.sh "$T/wasmh" "$T"
 clang -O2 -DKW_NATIVE -w -Iuserland/wasm -o $T/ftest_native userland/wasm/ftest.c -lm
 $T/ftest_native > $T/f_native.txt
 UBSAN_OPTIONS=halt_on_error=1 ASAN_OPTIONS=detect_leaks=0 $T/wasmh build-wasm/ftest.wasm | grep -v "^wasm: " > $T/f_body.txt

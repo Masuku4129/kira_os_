@@ -16,3 +16,13 @@ wasm-ld --no-entry --export=_start -z stack-size=65536 --initial-memory=262144 b
 # тот же wmix без оптимизации: много local.tee/local.set и пересылок через память - другие формы кода для предкомпилятора
 clang $WF -O0 -c userland/wasm/wmix.c -o build-wasm/wmix0.o
 wasm-ld --no-entry --export=kmain -z stack-size=65536 --initial-memory=262144 build-wasm/wmix0.o build-wasm/kwlib.o -o build-wasm/wmix0.wasm
+# Штатная проверка memory.grow: declared max=5 и cap=32 при declared max=40.
+for mode in declared runtime; do
+    case "$mode" in
+        declared) limit=5; maximum=327680 ;;
+        runtime) limit=32; maximum=2621440 ;;
+    esac
+    clang $WF -DWGROW_LIMIT=$limit -c userland/wasm/wgrow.c -o build-wasm/wgrow-$mode.o
+    wasm-ld --no-entry --export=kmain -z stack-size=65536 --initial-memory=262144 --max-memory=$maximum \
+        build-wasm/wgrow-$mode.o -o build-wasm/wgrow-$mode.wasm
+done
