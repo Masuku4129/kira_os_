@@ -161,8 +161,31 @@ static void vfs_many_mounts(void) {
     puts("vfs: all 64 decimal mount names, routing, and independent unmount passed");
 }
 
+/* A failed block flush must not be reported as a successful read-only transition. */
+static int flush_status, flush_calls;
+static int img_flush(blk_dev_t* d) { (void)d; flush_calls++; return flush_status; }
+static void vfs_flush_failure(void) {
+    static fat_vol_t vol;
+    blk_dev_t disk = { .sectors = MSTICK_SECTORS, .read = img_read, .flush = img_flush, .priv = mstick_image() };
+    CHECK(fat_mount(&vol, &disk, 2048, MSTICK_SECTORS - 2048) == 0);
+    CHECK(vfs_mount_fat(&vol, "flush test") == 0);
+    uint32_t gen = vfs_generation();
+    flush_status = -1; flush_calls = 0;
+    CHECK(vfs_flush(0) == KFS_ERR_IO && flush_calls == 1);
+    CHECK(vfs_set_read_only(0, 1) == KFS_ERR_IO && flush_calls == 2);
+    vfs_info_t info;
+    CHECK(vfs_mounts(&info, 1) == 1 && !info.read_only && vfs_generation() == gen);
+    flush_status = 0;
+    CHECK(vfs_set_read_only(0, 1) == 0 && flush_calls == 3);
+    CHECK(vfs_mounts(&info, 1) == 1 && info.read_only && vfs_generation() != gen);
+    CHECK(vfs_flush(0) == 0 && flush_calls == 3);
+    vfs_unmount(0);
+    puts("vfs: block flush failure is returned and can be retried");
+}
+
 int main(void) {
     vfs_many_mounts();
+    vfs_flush_failure();
     input_init();
     static mdev_t kbd, tab, hub, fshub, kbd2, kbd3, stick, ro, empty;
 
