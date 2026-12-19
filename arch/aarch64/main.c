@@ -1205,6 +1205,29 @@ enumerate_only:
     }
 }
 
+/* Inventory only. Keep the IOMMU policy fail-closed until domains and
+   acknowledgements are wired to KDRV. No SMMU register is touched here. */
+static void arm_smmu_inventory(const void* fdt) {
+    if (!fdt) return;
+    int pci = fdt_find_compatible(fdt, -1, "pci-host-ecam-generic");
+    if (pci < 0 || !fdt_prop(fdt, pci, "iommu-map", 0)) return;
+    unsigned routes = 0;
+    for (int i = 0; i < pci_count(); i++) {
+        const pci_dev_t* d = pci_get(i);
+        uint16_t rid = (uint16_t)(((uint16_t)d->bus << 8) | ((uint16_t)d->dev << 3) | d->fn);
+        int target;
+        uint32_t sid;
+        int rc = fdt_pci_smmuv3_route(fdt, pci, rid, &target, &sid);
+        if (rc < 0) {
+            kprintf("[KIRA SMMU] PCI stream routes unsupported or ambiguous; inventory discarded.\n");
+            return;
+        }
+        if (rc == 0) routes++;
+    }
+    kprintf("[KIRA SMMU] %u PCI function(s) have explicit stream routes; discovery only, no DMA authorization.\n",
+            (uint64_t)routes);
+}
+
 /* ---------------- вход ---------------- */
 static const void* find_fdt(uint64_t x0) {
     if (!x0 || (x0 & 7)) return 0;
@@ -1424,6 +1447,7 @@ void arm_main(uint64_t dtb, uint64_t entry_el) {
     kprintf("[KIRA ARM64] cores with a working timer interrupt: %u of %u (idle cores then switch their tick off)\n", (uint64_t)ticking, (uint64_t)started);
     clock_init(cnt_freq / 1000);
     arm_pci_init(fdt);
+    arm_smmu_inventory(fdt);
     rng_init();              /* генератор случайных чисел: RNDR, virtio-rng, времена прерываний */
     immune_init();
     watchdog_init();

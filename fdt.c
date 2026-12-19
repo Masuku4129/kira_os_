@@ -333,3 +333,51 @@ int fdt_simplefb(const void* fdt, fdt_fb_t* fb) {
     if (!streq(fb->format, "x8r8g8b8") && !streq(fb->format, "a8r8g8b8")) return -3;
     return 0;
 }
+
+/* Read-only lookup for the single-controller, PCI requester-ID scope of our
+ * first SMMUv3 backend. Masked aliases and overlapping output ranges are
+ * refused: they cannot establish a one-requester/one-stream relationship. */
+int fdt_pci_smmuv3_route(const void* fdt, int pci, uint16_t rid, int* provider, uint32_t* sid) {
+    if (!fdt || pci < 0 || !provider || !sid ||
+        !fdt_compatible(fdt, pci, "pci-host-ecam-generic") || !fdt_node_enabled(fdt, pci)) return -1;
+    uint32_t len = 0, mlen = 0;
+    const uint8_t* map = fdt_prop(fdt, pci, "iommu-map", &len);
+    const uint8_t* mask = fdt_prop(fdt, pci, "iommu-map-mask", &mlen);
+    if (!map) return 1;
+    if (!len || (len % 16) || len > 64 * 16 ||
+        (mask && (mlen != 4 || (fdt_u32(mask) & 0xFFFFu) != 0xFFFFu))) return -1;
+
+    const uint32_t ph = fdt_u32(map + 4);
+    if (!ph || ph == UINT32_MAX) return -1;
+    int target = -1, depth = 0;
+    for (int n = fdt_root(fdt); n >= 0; n = fdt_next_node(fdt, n, &depth)) {
+        uint32_t val;
+        if (fdt_prop_u32(fdt, n, "phandle", &val) == 0 && val == ph) {
+            if (target >= 0) return -1;
+            target = n;
+        }
+    }
+    uint32_t cells;
+    if (target < 0 || !fdt_node_enabled(fdt, target) ||
+        !fdt_compatible(fdt, target, "arm,smmu-v3") ||
+        fdt_prop_u32(fdt, target, "#iommu-cells", &cells) != 0 || cells != 1) return -1;
+
+    int found = 0;
+    uint32_t result = 0;
+    for (uint32_t off = 0; off < len; off += 16) {
+        uint32_t key = fdt_u32(map + off), owner = fdt_u32(map + off + 4);
+        uint32_t stream = fdt_u32(map + off + 8), count = fdt_u32(map + off + 12);
+        uint64_t key_end = (uint64_t)key + count, stream_end = (uint64_t)stream + count;
+        if (owner != ph || !count || key_end > 0x10000u || stream_end > (1ULL << 32)) return -1;
+        for (uint32_t j = 0; j < off; j += 16) {
+            uint32_t k = fdt_u32(map + j), s = fdt_u32(map + j + 8), c = fdt_u32(map + j + 12);
+            if (((uint64_t)k < key_end && key < (uint64_t)k + c) ||
+                ((uint64_t)s < stream_end && stream < (uint64_t)s + c)) return -1;
+        }
+        if (rid >= key && rid < key_end) { found = 1; result = stream + (rid - key); }
+    }
+    if (!found) return 1;
+    *provider = target;
+    *sid = result;
+    return 0;
+}

@@ -67,6 +67,12 @@ SC = [
                ("@udp 18083 arm-ping", [r"\[HOST\] udp reply 'kira-udp: arm-ping'"]), ("@sleep 2", []),
                ("serve", [r"serve: listening on port 8080"]),
                ("@http 18081 /arm-server", [r"\[HOST\] http /arm-server: 19\d\d\d bytes, first line 'kira-server-ok /arm-server', window lines 900"])]),
+    # Inventory must resolve QEMU's actual PCI iommu-map without enabling DMA translation.
+    dict(name="arm64-smmu-inventory", m="virt,gic-version=3,iommu=smmuv3", cpu="cortex-a72", smp=2,
+         mem="512M", disk="virtio-blk-pci",
+         must=[r"\[KIRA SMMU\] [1-9]\d* PCI function\(s\) have explicit stream routes; discovery only, no DMA authorization",
+               r"\[KIRA FS\] KiraFS mounted"],
+         cmds=[("df", [r"KiraFS"]), ("status", [r"interrupts: GICv3"])]),
     # kcc на Кире ARM64 (дорожка M4): /bin/kcc (EL0, только CAP_FS) собирает программы из /data/kcc с target aarch64, runlocal запускает их без прав
     dict(name="arm64-cc", m="virt,gic-version=3", cpu="cortex-a72", smp=2, mem="1G", disk="virtio-blk-pci",
          put={"/data/kcc/hello.c": "tests/kcc/native/hello.c", "/data/kcc/bad.c": "tests/kcc/native/bad.c",
