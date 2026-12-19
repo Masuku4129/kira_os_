@@ -40,6 +40,8 @@ static int capture = -1;
 static int dmg_valid, dx0, dy0, dx1, dy1;
 static wm_side_item_t side[WM_SIDE_MAX];
 static int side_n, side_hover = -1;
+static void launcher_reset(void);
+static void launcher_side_changed(void);
 static wm_tab_t tabs[WM_TAB_MAX];
 static int tab_n, tab_hover = -1, last_tab = -2;
 static int light_hover = -1;       /* окно, над «светофором» которого курсор */
@@ -346,7 +348,7 @@ void wm_init(surface_t* screen, const wm_ops_t* o) {
     ops = *o;
     for (int i = 0; i < WM_MAX_WIN; i++) win[i].used = 0;
     zcount = 0; dragging = -1; resizing = -1; capture = -1; prev_buttons = 0;
-    side_n = 0; side_ts = TILE; side_gap = TILE_GAP; side_hover = -1; tab_n = 0; tab_hover = -1; light_hover = -1; last_tab = -2;
+    side_n = 0; launcher_reset(); side_ts = TILE; side_gap = TILE_GAP; side_hover = -1; tab_n = 0; tab_hover = -1; light_hover = -1; last_tab = -2;
     last_fs = -1; last_pill = 0; cascade = 0; clock_date[0] = 0; clock_hm[0] = 0; m_cores = 0; m_mem = -1; m_health = -1;
     __builtin_memset(notices, 0, sizeof notices); notice_count = 0;
     cx = scr->w / 2; cy = scr->h / 2;
@@ -503,6 +505,7 @@ void wm_side_set(const wm_side_item_t* items, int n) {
     if (n > WM_SIDE_MAX) n = WM_SIDE_MAX;
     for (int i = 0; i < n; i++) side[i] = items[i];
     side_n = n;
+    launcher_side_changed();
     side_layout();
     if (side_hover >= n) { damage_side_full(); side_hover = -1; }      /* значка под курсором больше нет */
     damage_side();
@@ -1333,7 +1336,14 @@ static int has_fold(const char* hay, const char* nd) {
     }
     return 0;
 }
-static void launcher_damage(void) { damage(0, WM_TOP_H, scr->w, WM_TOP_H + 60 + 70 + LROWS * 36 + 40); }
+static int launcher_rows(void) {
+    int rows = (scr->h - (WM_TOP_H + 60 + 76 + 8)) / 36;
+    return rows < 1 ? 1 : rows > LROWS ? LROWS : rows;
+}
+static void launcher_damage(void) { damage(0, WM_TOP_H, scr->w, WM_TOP_H + 60 + 76 + launcher_rows() * 36 + 8); }
+static void launcher_reset(void) {
+    launcher_open = 0; lq_n = 0; lq[0] = 0; l_sel = 0; l_nm = 0;
+}
 static void launcher_rebuild(void) {
     l_nm = 0;
     for (int i = 0; i < side_n; i++) {
@@ -1341,6 +1351,11 @@ static void launcher_rebuild(void) {
         if (has_fold(side[i].label, lq) || has_fold(side[i].tag, lq) || has_fold(side[i].desc, lq)) l_match[l_nm++] = i;
     }
     if (l_sel >= l_nm) l_sel = l_nm ? l_nm - 1 : 0;
+}
+static void launcher_side_changed(void) {
+    if (!launcher_open) return;
+    launcher_rebuild();
+    launcher_damage();
 }
 void wm_launcher_toggle(void) {
     launcher_damage();
@@ -1378,7 +1393,10 @@ static void draw_launcher(surface_t* c, int ox, int oy) {
     int pw = scr->w - 40 < 560 ? scr->w - 40 : 560;
     if (pw < 200) return;
     int px = (scr->w - pw) / 2, py = WM_TOP_H + 60;
-    int ph = 64 + (l_nm ? l_nm : 1) * 36 + 12;
+    int rows = launcher_rows();
+    int visible = l_nm < rows ? l_nm : rows;
+    int first = l_sel < rows ? 0 : l_sel - rows + 1;
+    int ph = 76 + (visible ? visible : 1) * 36;
     ui_round_rect(c, px + 4 + ox, py + 8 + oy, pw, ph, 18, 0x00000000, 110);          /* тень */
     ui_round_rect(c, px + ox, py + oy, pw, ph, 18, TH_BAR0, 244);
     ui_round_frame(c, px + ox, py + oy, pw, ph, 18, TH_CYAN, 110);
@@ -1387,8 +1405,8 @@ static void draw_launcher(surface_t* c, int ox, int oy) {
     else gfx_text(c, px + 28 + ox, py + 22 + oy, "Найти программу...", TH_TEXT_FAINT, -1);
     if (lq_n) { int cw = gfx_text_width(lq); gfx_rect(c, px + 29 + cw + ox, py + 22 + oy, 2, 18, TH_CYAN); }
     if (!l_nm) { gfx_text(c, px + 28 + ox, py + 70 + oy, "Ничего не найдено", TH_TEXT_DIM, -1); return; }
-    for (int k = 0; k < l_nm && k < LROWS; k++) {
-        int i = l_match[k], ry = py + 62 + k * 36;
+    for (int k = first; k < first + visible; k++) {
+        int i = l_match[k], ry = py + 62 + (k - first) * 36;
         if (k == l_sel) { ui_round_rect(c, px + 10 + ox, ry + oy, pw - 20, 32, 10, TH_CYAN, 38); ui_round_frame(c, px + 10 + ox, ry + oy, pw - 20, 32, 10, TH_CYAN, 120); }
         icon_draw(c, px + 34 + ox, ry + 16 + oy, 20, side[i].icon, side[i].color, 0);
         ui_text_fit(c, px + 56 + ox, ry + 8 + oy, side[i].label, pw / 3, k == l_sel ? TH_CYAN : TH_TEXT);
