@@ -25,6 +25,11 @@ total=$((total+1))
 $CC -std=gnu99 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -o $T/context_test tests/kcc/context_test.c $(ls kcc/*.c | grep -v '/main.c') || exit 1
 $T/context_test || note "KCC per-compilation context isolation failed"
 
+total=$((total+1))
+$CC -std=c99 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter $SAN -pthread -Ikcc -o $T/reentrancy tests/kcc/reentrancy.c $(ls kcc/*.c | grep -v '/main.c$') || exit 1
+$T/reentrancy || note "KCC single-active compile contract failed"
+
+
 # kc файл -> код возврата в $rc, сообщение в $T/err
 kc() { $T/kcc -I $INC -I kcc/include -S-ir -o $T/out.ir "$1" 2>$T/err; rc=$?; }
 lineinfo() { grep -Eq '^[^:]+:[0-9]+: error: .+' $T/err; }
