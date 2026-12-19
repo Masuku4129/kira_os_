@@ -41,6 +41,9 @@ int fdt_simplefb(const void* fdt, fdt_fb_t* fb);
    route, 1 for no route, -1 for an unsupported or ambiguous topology.
    Discovery only; it does not enable translation or authorize DMA. */
 int fdt_pci_smmuv3_route(const void* fdt, int pci, uint16_t rid, int* provider, uint32_t* sid);
+/* Decode one root-bus SMMUv3 register aperture. No mapping or DMA admission.
+   On failure the output arguments are unchanged. */
+int fdt_smmuv3_registers(const void* fdt, int provider, uint64_t* base, uint64_t* size);
 
 
 #endif
