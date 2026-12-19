@@ -155,6 +155,39 @@ static int self_test_vmm_lifecycle(void) {
     return ok;
 }
 
+/* Exercise exhaustion in one aligned window, never across all guest RAM.
+   Both PMMs search from the lowest physical address for this API. A
+   concurrent free below the window is harmless: return it and retry. */
+static int self_test_pmm_bounded_reuse(void) {
+    enum { PAGES = 4, RETRIES = 4 };
+    const uint64_t bytes = PAGES * (uint64_t)PMM_PAGE_SIZE;
+    for (unsigned attempt = 0; attempt < RETRIES; ++attempt) {
+        uint64_t first = pmm_alloc_contiguous_aligned_below(PAGES, PAGES, UINT64_MAX);
+        if (!first) return 0;
+        if ((first & (bytes - 1)) || first > UINT64_MAX - bytes) {
+            (void)pmm_free_contiguous(first, PAGES);
+            return 0;
+        }
+        uint64_t ceiling = first + bytes;
+        uint64_t occupied = pmm_alloc_contiguous_aligned_below(PAGES, PAGES, ceiling);
+        if (occupied && ((occupied & (bytes - 1)) || occupied >= first ||
+                         first - occupied < bytes)) {
+            /* Never free two ranges when the allocator returned an overlap. */
+            (void)pmm_free_contiguous(first, PAGES);
+            return 0;
+        }
+        int returned_alternate = !occupied || pmm_free_contiguous(occupied, PAGES) == 0;
+        if (pmm_free_contiguous(first, PAGES) != 0 || !returned_alternate) return 0;
+        if (occupied) continue;
+        uint64_t recycled = pmm_alloc_contiguous_aligned_below(PAGES, PAGES, ceiling);
+        if (!recycled) continue;
+        int valid = !(recycled & (bytes - 1)) && recycled <= first;
+        if (pmm_free_contiguous(recycled, PAGES) != 0 || !valid) return 0;
+        if (recycled == first) return 1;
+    }
+    return 0;
+}
+
 static void self_test_memory(void) {
     uart_print("\n[TEST] heap/PMM self-test...\n");
     heap_stats_t before, after;
@@ -207,6 +240,10 @@ static void self_test_memory(void) {
     }
     extern char kernel_start[];
     pmm_ok = pmm_ok && (pmm_free_page((uint64_t)(uintptr_t)kernel_start & ~0xFFFULL) == -1);   // страница образа ядра
+    int bounded_ok = self_test_pmm_bounded_reuse();
+    uart_print(bounded_ok ? "[TEST] PMM bounded window: PASS (aligned exhaustion and reuse)\n"
+                          : "[TEST] PMM bounded window: FAIL\n");
+    pmm_ok = pmm_ok && bounded_ok;
     uart_print(pmm_ok ? "[TEST] PMM: PASS (distinct writable pages, freed, kernel-image free refused)\n"
                       : "[TEST] PMM: FAIL\n");
 
