@@ -114,6 +114,10 @@ echo "== driver package format (kdrv_format.h: header, record, matching, hostile
 $CC $FLAGS -fsanitize=address,undefined -o $T/kdrv tests/kdrv_test.c kdrv_fmt.c
 $T/kdrv
 
+echo "== KDRV payload cleanup (revoke before PMM return; retain on uncertainty) =="
+$CC $FLAGS -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=undefined -o $T/kdrv-release tests/kdrv_release_test.c
+$T/kdrv-release
+
 echo "== kdrvpack: mandatory publisher state requires explicit confirmation =="
 $CC $FLAGS -o $T/kdrvpack tools/kdrvpack.c kdrv_fmt.c sha256.c
 printf '\177ELF\002\001\001\000' > $T/sample.elf
