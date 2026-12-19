@@ -27,6 +27,12 @@ int _start(void) {
     iov_t two[2] = { { "wasi: ", 6 }, { "fd_write two buffers\n", 21 } };
     int w = -1;
     num("fd_write rc ", fd_write(1, two, 2, &w)); num("fd_write bytes ", w);
+    /* Normal WASI diagnostic stream: both iovecs arrive in order, and the
+       wrapper receives their combined length. Do not assume Linux pipes. */
+    iov_t diagnostic[2] = { { "stderr: ", 8 }, { "ready\n", 6 } };
+    w = -1;
+    num("stderr rc ", fd_write(2, diagnostic, 2, &w));
+    num("stderr bytes ", w);
     num("bad fd rc ", fd_write(7, two, 1, &w));                       /* ожидается 8 (BADF) */
     num("fault rc ", fd_write(1, (void*)0xFFFFFF00, 1, &w));          /* вне памяти: 21 (FAULT), частичного вывода нет */
     long long t0 = 0, t1 = 0;
