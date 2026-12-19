@@ -8,6 +8,7 @@
 #include <string.h>
 #include <setjmp.h>
 #include "sched.h"
+#include "cpu.h"
 #include "timer.h"
 #include "spinlock.h"
 #include "percpu.h"
@@ -47,6 +48,27 @@ static const thread_t* find(const char* name) {
     unsigned n = sched_snapshot(info, sched_thread_capacity());
     (void)n;
     return 0;
+}
+
+static void check_snapshot_cycles(const thread_t* t, unsigned cpu, int running) {
+    thread_info_t snapshot[256];
+    const uint64_t charged = t->cpu_cycles;
+    const uint64_t last_switch = percpu_table[cpu].last_switch_tsc;
+    const uint64_t before = rdtsc();
+    const unsigned n = sched_snapshot(snapshot, 256);
+    const uint64_t after = rdtsc();
+    for (unsigned i = 0; i < n; i++) {
+        if (snapshot[i].id != t->id) continue;
+        CHECK(snapshot[i].cpu == cpu);
+        if (running) {
+            CHECK(snapshot[i].cpu_cycles >= charged + (before - last_switch));
+            CHECK(snapshot[i].cpu_cycles <= charged + (after - last_switch));
+        } else {
+            CHECK(snapshot[i].cpu_cycles == charged);
+        }
+        return;
+    }
+    CHECK(0 && "thread missing from scheduler snapshot");
 }
 
 int main(void) {
@@ -190,6 +212,7 @@ int main(void) {
         thread_t* idle1 = (thread_t*)sched_current();
         CHECK(idle1 && idle1->prio == PRIO_IDLE && cm_is64(&idle1->affinity, 2) && idle1->on_cpu == 1);
         host_cpu = 0;
+        check_snapshot_cycles(idle1, 1, 1);    // удалённое ядро исполняет свой idle
         CHECK(sched_current() != idle1);                          // у ядра 0 свой текущий поток
 
         CHECK(sched_create_on("nomask", dummy, 0, PRIO_NORMAL, cm_none()) == 0);   // пустая маска бессмысленна
@@ -209,6 +232,8 @@ int main(void) {
         CHECK(only1->on_cpu == 1 && only1->state == THREAD_RUNNING);
         host_cpu = 0;
         CHECK(sched_current() != only1);
+        check_snapshot_cycles(only1, 1, 1);
+        check_snapshot_cycles(idle1, 1, 0);    // после вытеснения время больше не растёт
 
         // Поток, ещё не ушедший со своего стека (on_cpu), другое ядро взять не может, даже если он уже "готов".
         thread_t* both = sched_create_on("both", dummy, 0, PRIO_CRITICAL, cm_from64(3));
@@ -234,11 +259,8 @@ int main(void) {
         CHECK(sched_current() == roam && roam->last_cpu == 1);    // поток переехал на другое ядро без всякой миграции
         host_cpu = 0;
         CHECK(sched_current() != roam);
-        {
-            thread_info_t inf[256]; unsigned n = sched_snapshot(inf, sched_thread_capacity()); int seen = 0;
-            for (unsigned i = 0; i < n; i++) if (!strcmp(inf[i].name, "roam")) { seen = 1; CHECK(inf[i].cpu == 1); }
-            CHECK(seen);
-        }
+        check_snapshot_cycles(roam, 1, 1);      // поток создан на CPU 0, исполняется на CPU 1
+        check_snapshot_cycles(only1, 1, 0);    // последний CPU прежний, но поток уже не текущий
         CHECK(sched_cpu_count() >= 2);
         roam->state = THREAD_ZOMBIE;
         host_cpu = 1; roam->on_cpu = 1;

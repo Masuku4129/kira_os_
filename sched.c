@@ -392,8 +392,8 @@ static void schedule_locked(void) {
     next->switches_in++;
     total_switches++;
     cpu->switches++;
-    next->on_cpu = 1;
     next->last_cpu = cpu->cpu_id;
+    next->on_cpu = 1;
     cpu->current = next;
     cpu->switch_from = prev;
     // Состояние x87/SSE принадлежит потоку, а не ядру: сохранить своё, загрузить чужое.
@@ -1069,6 +1069,7 @@ unsigned sched_snapshot(thread_info_t* out, unsigned max) {
     uint64_t f = irq_save();
     sl_lock();
     uint64_t now = rdtsc();
+    const unsigned ncpu = percpu_count();
     for (unsigned i = 0; i < thread_hi && n < max; i++) {
         const thread_t* t = &threads[i];
         if (t->state == THREAD_UNUSED) continue;
@@ -1077,9 +1078,13 @@ unsigned sched_snapshot(thread_info_t* out, unsigned max) {
         str_copy(o->name, t->name, SCHED_NAME_LEN);
         o->state = t->state;
         o->prio = t->prio;
+        /* Under sched_lock, a current thread's last_cpu identifies its CPU.
+           A non-current thread can keep its last_cpu after being switched out. */
         uint64_t extra = 0;
-        for (unsigned c = 0; c < percpu_count(); c++)
-            if (percpu_table[c].current == t) extra = now - percpu_table[c].last_switch_tsc;   // идёт прямо сейчас
+        if (t->on_cpu && t->last_cpu < ncpu) {
+            const percpu_t* cpu = &percpu_table[t->last_cpu];
+            if (cpu->current == t) extra = now - cpu->last_switch_tsc;
+        }
         o->cpu_cycles = t->cpu_cycles + extra;
         o->switches_in = t->switches_in;
         o->cpu = t->last_cpu;
