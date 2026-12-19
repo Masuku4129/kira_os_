@@ -4,7 +4,7 @@
  * decides isolation: the root/context walk with translation types, a 4-level second-level walk with
  * separate read and write permission, an IOTLB that only an invalidation command empties, and the fault
  * recording registers with their write-1-to-clear semantics.
- * One scenario per process (iommu.c keeps global state): iommu_test <A|B|C|D|E|F>.
+ * One scenario per process (iommu.c keeps global state): iommu_test <A|B|C|D|E|F|G|H|I>.
  */
 #include <stdio.h>
 #include <stdint.h>
@@ -145,7 +145,11 @@ void host_iommu_barrier(void) { if (regs) hw_sync(); }
 
 volatile void* host_iommu_map_regs(uint64_t phys, uint64_t len) { (void)len; return phys == REGS_BASE ? (volatile void*)regs : 0; }
 const void* host_iommu_dmar(uint64_t phys, uint64_t len) { (void)phys; return len == dmar_len ? dmar : 0; }
-void* host_iommu_page_alloc(uint64_t* phys) { void* p = aligned_alloc(4096, 4096); if (!p) { *phys = 0; return 0; } memset(p, 0xA5, 4096); *phys = (uint64_t)(uintptr_t)p; live_pages++; return p; }
+static int page_alloc_budget = -1;
+void* host_iommu_page_alloc(uint64_t* phys) {
+    if (page_alloc_budget == 0) { *phys = 0; return 0; }
+    if (page_alloc_budget > 0) page_alloc_budget--;
+    void* p = aligned_alloc(4096, 4096); if (!p) { *phys = 0; return 0; } memset(p, 0xA5, 4096); *phys = (uint64_t)(uintptr_t)p; live_pages++; return p; }
 void host_iommu_page_free(void* p, uint64_t phys) { (void)phys; free(p); live_pages--; }
 
 static void record_fault(uint16_t sid, uint64_t iova, int write, int reason) {
@@ -273,6 +277,43 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    if (sc == 'G') {
+        CHECK(iommu_isolate_device(d3) == IOMMU_OK);
+        page_alloc_budget = 0;
+        CHECK(iommu_map(d3, 0x50000, 0xB0000, 0x1000, IOMMU_R) == IOMMU_E_NOMEM);
+        CHECK(iommu_device_isolated(d3));
+        page_alloc_budget = -1;
+        CHECK(iommu_map(d3, 0x50000, 0xB0000, 0x1000, IOMMU_R) == IOMMU_OK);
+        CHECK(iommu_unmap(d3, 0x50000, 0x1000) == IOMMU_OK);
+        hw_hang = 1;
+        CHECK(iommu_map(d3, 0x50000, 0xB0000, 0x1000, IOMMU_R) == IOMMU_E_UNCONFIRMED);
+        CHECK(!iommu_device_isolated(d3) && iommu_unmap_all(d3) == IOMMU_E_HW);
+        CHECK(iommu_release_device(d3) == IOMMU_E_HW);
+        puts("iommu_test G: pre-publication failure vs unconfirmed map rollback (PASS)");
+        return 0;
+    }
+    if (sc == 'H') {
+        CHECK(iommu_isolate_device(d3) == IOMMU_OK);
+        CHECK(iommu_map(d3, 0x50000, 0xB0000, 0x1000, IOMMU_R) == IOMMU_OK);
+        hw_hang = 1;
+        CHECK(iommu_unmap(d3, 0x50000, 0x1000) == IOMMU_E_UNCONFIRMED);
+        CHECK(!iommu_device_isolated(d3));
+        CHECK(iommu_unmap_all(d3) == IOMMU_E_HW && iommu_release_device(d3) == IOMMU_E_HW);
+        puts("iommu_test H: single mapping revoke does not lose an unconfirmed range (PASS)");
+        return 0;
+    }
+
+    if (sc == 'I') {
+        CHECK(iommu_isolate_device(d3) == IOMMU_OK);
+        unsigned kept = live_pages;
+        hw_hang = 1;
+        CHECK(iommu_release_device(d3) == IOMMU_E_HW);
+        CHECK(!iommu_device_isolated(d3) && iommu_isolate_device(d3) == IOMMU_E_HW);
+        CHECK(live_pages == kept);
+        puts("iommu_test I: unconfirmed context replacement does not admit a driver (PASS)");
+        return 0;
+    }
+
     if (sc == 'B') {                                 /* scope-limited unit: uncovered devices are reported, not isolated */
         CHECK(logged("00:00.0 8086:29c0 no DMAR unit covers it"));
         CHECK(logged("00:03.0 1af4:1042 passthrough"));
@@ -338,14 +379,6 @@ int main(int argc, char** argv) {
     CHECK(iotlb_flushes > fl);
     CHECK(hw_dma(sid_of(d3), 0x20000, 0, &pa) != 0);                                    /* no stale translation */
     CHECK(iommu_unmap(d3, 0x20000, 0x1000) == IOMMU_E_NOENT);
-
-    /* hardware that does not complete invalidation: the map reports it and leaves no access behind */
-    hw_hang = 1;
-    CHECK(iommu_map(d3, 0x50000, 0xB0000, 0x1000, IOMMU_R | IOMMU_W) == IOMMU_E_HW);
-    hw_hang = 0; *r64(R_IOTLB) &= ~(1ull << 63); *r64(R_CCMD) &= ~(1ull << 63); hw_sync();
-    CHECK(hw_dma(sid_of(d3), 0x50000, 0, &pa) != 0);
-    CHECK(iommu_map(d3, 0x50000, 0xB0000, 0x1000, IOMMU_R | IOMMU_W) == IOMMU_OK);     /* and the address is usable afterwards */
-    CHECK(iommu_unmap(d3, 0x50000, 0x1000) == IOMMU_OK);
 
     /* table of mappings is bounded */
     unsigned n_ok = 0;

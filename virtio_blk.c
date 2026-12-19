@@ -91,7 +91,12 @@ blk_dev_t* virtio_blk_probe(void) {
     int isolated = 0;
 #ifndef KIRA_HOST_TEST
     /* До включения bus mastering (virtio_attach): устройство получает свой домен VT-d без единого отображения. */
-    isolated = iommu_isolate_device(pd) == 0;
+    int isolate_rc = iommu_isolate_device(pd);
+    if (isolate_rc == IOMMU_E_HW) {
+        uart_print("[KIRA VIRTIO] blk: IOMMU context not confirmed, device not started.\n");
+        return 0;
+    }
+    isolated = isolate_rc == IOMMU_OK;
 #endif
     if (virtio_attach(&vdev, pd) != 0) { uart_print("[KIRA VIRTIO] blk: no virtio 1.0 capabilities (legacy-only device unsupported).\n"); return 0; }
     if (!vdev.devcfg) { uart_print("[KIRA VIRTIO] blk: no device config.\n"); return 0; }
@@ -99,11 +104,18 @@ blk_dev_t* virtio_blk_probe(void) {
     if (isolated) {
         /* Изоляцию не объявляем, пока IOMMU не остановила обращение устройства к невыданной памяти на этой машине. */
         int chk = virtio_iommu_check(&vdev);
+        if (chk == -2) {
+            uart_print("[KIRA VIRTIO] blk: reset not confirmed, device not started.\n");
+            return 0;
+        }
         if (chk == 1) uart_print("[KIRA IOMMU] virtio-blk: enforcement check passed - DMA to memory that was not granted is blocked.\n");
         else {
             uart_print(chk < 0 ? "[KIRA IOMMU] virtio-blk: device does not negotiate ACCESS_PLATFORM (its DMA bypasses the IOMMU): NOT isolated.\n"
                                : "[KIRA IOMMU] virtio-blk: no DMA fault seen in the enforcement check: isolation NOT confirmed, device stays passthrough.\n");
-            iommu_release_device(pd);
+            if (iommu_release_device(pd) != IOMMU_OK) {
+                uart_print("[KIRA VIRTIO] blk: IOMMU context release not confirmed, device not started.\n");
+                return 0;
+            }
             isolated = 0;
         }
     }

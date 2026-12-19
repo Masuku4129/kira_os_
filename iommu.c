@@ -309,6 +309,7 @@ int iommu_release_device(const pci_dev_t* d) {
     else if (x) {
         rc = kira_vtd_domain_release(&x->dom, &G.plat) == KIRA_VTD_OK ? IOMMU_OK : IOMMU_E_HW;
         if (rc == IOMMU_OK) zero_bytes(x, sizeof *x);
+        else x->unconfirmed = 1;   /* context replacement may already be visible */
     }
     spin_unlock_irqrestore(&G.lock, f);
     if (rc == IOMMU_OK) { uart_print("[KIRA IOMMU] "); print_bdf(d->bus, d->dev, d->fn); uart_print(" back to passthrough: unrestricted DMA, NOT isolated\n"); }
@@ -335,8 +336,13 @@ static int overlaps(const idom_t* x, uint64_t first, uint32_t pages) {
     return 0;
 }
 
-static void undo_pages(idom_t* x, uint64_t first, uint32_t done) {
-    for (uint32_t i = 0; i < done; i++) (void)kira_vtd_domain_unmap_4k(&x->dom, first + ((uint64_t)i << 12), &G.plat);
+static int undo_pages(idom_t* x, uint64_t first, uint32_t done) {
+    int confirmed = 1;
+    for (uint32_t i = 0; i < done; i++) {
+        if (kira_vtd_domain_unmap_4k(&x->dom, first + ((uint64_t)i << 12), &G.plat) != KIRA_VTD_OK)
+            confirmed = 0;
+    }
+    return confirmed;
 }
 
 int iommu_map(const pci_dev_t* d, uint64_t iova, uint64_t phys, uint64_t len, unsigned rw) {
@@ -356,12 +362,20 @@ int iommu_map(const pci_dev_t* d, uint64_t iova, uint64_t phys, uint64_t len, un
     else {
         uint32_t perm = (rw & IOMMU_R ? KIRA_VTD_MAP_READ : 0) | (rw & IOMMU_W ? KIRA_VTD_MAP_WRITE : 0);
         uint32_t i;
+        int published = 0;
         for (i = 0; i < pages; i++) {
-            int hr = kira_vtd_domain_map_4k(&x->dom, first + ((uint64_t)i << 12), pfirst + ((uint64_t)i << 12), perm, &G.plat);
+            int hr = kira_vtd_domain_map_4k_tracked(&x->dom, first + ((uint64_t)i << 12),
+                                                    pfirst + ((uint64_t)i << 12), perm, &G.plat, &published);
             if (hr != KIRA_VTD_OK) { rc = hr == KIRA_VTD_MEMORY_FAILED ? IOMMU_E_NOMEM : IOMMU_E_HW; break; }
         }
-        if (rc != IOMMU_OK) undo_pages(x, first, i + 1u > pages ? pages : i + 1u);   /* the failing page may have been installed before its flush failed */
-        else { x->maps[x->nmaps].iova = first; x->maps[x->nmaps].pages = pages; x->maps[x->nmaps].rw = rw; x->nmaps++; }
+        if (rc != IOMMU_OK && !undo_pages(x, first, i + (uint32_t)published)) {
+            x->unconfirmed = 1;
+            rc = IOMMU_E_UNCONFIRMED;
+        }
+        if (rc == IOMMU_OK || rc == IOMMU_E_UNCONFIRMED) {
+            x->maps[x->nmaps].iova = first; x->maps[x->nmaps].pages = pages;
+            x->maps[x->nmaps].rw = rw; x->nmaps++;
+        }
     }
     spin_unlock_irqrestore(&G.lock, f);
     return rc;
@@ -381,7 +395,8 @@ int iommu_unmap(const pci_dev_t* d, uint64_t iova, uint64_t len) {
         rc = IOMMU_OK;
         for (uint32_t p = 0; p < pages; p++)
             if (kira_vtd_domain_unmap_4k(&x->dom, first + ((uint64_t)p << 12), &G.plat) != KIRA_VTD_OK) rc = IOMMU_E_HW;
-        x->maps[i] = x->maps[--x->nmaps];
+        if (rc == IOMMU_OK) x->maps[i] = x->maps[--x->nmaps];
+        else { x->unconfirmed = 1; rc = IOMMU_E_UNCONFIRMED; }
         break;
     }
     spin_unlock_irqrestore(&G.lock, f);

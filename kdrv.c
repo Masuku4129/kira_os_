@@ -58,6 +58,7 @@ typedef struct {
     uint32_t denied;                 /* отказов по политике (в журнал - первый) */
     kmap_t map[KDRV_MAX_MMIO]; uint32_t nmap; uint64_t mmio_next;
     kblk_t dma[KDRV_MAX_DMA]; uint32_t ndma, dma_pages; uint64_t dma_next;
+    int dma_unconfirmed;  /* rollback did not prove that the provisional pages are unreachable */
     /* карта драйвера для сетевого стека */
     netdev_t nd; int nd_registered;
     spinlock_t nlk; volatile int net_alive;
@@ -350,7 +351,7 @@ static uint16_t quiesce(const pci_dev_t* d) {
 static void bind_reset(bind_t* b) {
     b->granted = b->version = b->pid = 0;
     b->irq_count = 0; b->irq_seen = 0; b->irq_on = 0; b->intx = 0; b->intx_masked = 0; b->waiting = 0; b->tx_pending = 0; b->denied = 0;
-    b->nmap = 0; b->mmio_next = MMIO_VA; b->ndma = 0; b->dma_pages = 0; b->dma_next = DMA_VA;
+    b->nmap = 0; b->mmio_next = MMIO_VA; b->ndma = 0; b->dma_pages = 0; b->dma_next = DMA_VA; b->dma_unconfirmed = 0;
     b->net_alive = 0; b->ctl = 0; b->net_pa = 0; b->net_pages = 0; b->tx_head = b->rx_tail = 0;
     b->net_tx = b->net_rx = b->net_bad = 0;
     b->floor_pending = 0; b->started_at = 0;
@@ -525,7 +526,7 @@ static void release(bind_t* b) {
     /* Only tracked DMA blocks were mapped in the device domain. The software
        network rings are not device mappings. If revocation cannot be proved,
        keep both classes reserved and do not rebind the device. */
-    if (b->ndma && iommu_unmap_all(b->dev) != IOMMU_OK) {
+    if (b->dma_unconfirmed || (b->ndma && iommu_unmap_all(b->dev) != IOMMU_OK)) {
         uint64_t f = spin_lock_irqsave(&klock);
         b->state = B_QUARANTINED;
         spin_unlock_irqrestore(&klock, f);
@@ -812,6 +813,19 @@ static int64_t sys_io(bind_t* b, uint64_t a1, uint64_t off, uint64_t val) {
     return 0;
 }
 
+/* Called with proc_space_lock held and a free slot already budgeted. */
+static void hold_dma(bind_t* b, uint64_t pa, uint32_t pages) {
+    b->dma[b->ndma].pa = pa; b->dma[b->ndma].pages = pages; b->ndma++; b->dma_pages += pages;
+}
+
+static int64_t dma_rollback(bind_t* b, uint64_t pa, uint32_t pages, int unmap_rc, int64_t original) {
+    if (unmap_rc == IOMMU_OK) { pmm_free_contiguous(pa, pages); return original; }
+    hold_dma(b, pa, pages);
+    b->dma_unconfirmed = 1;
+    uart_print("[KIRA DRV] DMA allocation rollback unconfirmed; provisional buffers retained.\n");
+    return KE_TIMEOUT;
+}
+
 static int64_t sys_dma_alloc(bind_t* b, uint64_t bytes, uint64_t bits, uint64_t out) {
     if (!bytes || bytes > KDRV_MAX_DMA_BYTES || (bits && (bits < 20 || bits > 63))) return KE_ARG;
     if (!iommu_device_isolated(b->dev)) return KE_PERM;
@@ -819,7 +833,8 @@ static int64_t sys_dma_alloc(bind_t* b, uint64_t bytes, uint64_t bits, uint64_t 
     proc_space_lock();
     int64_t rc = 0;
     uint64_t pa = 0;
-    if (b->ndma >= KDRV_MAX_DMA || ((uint64_t)b->dma_pages + pages) * 4096 > KDRV_MAX_DMA_TOTAL) rc = KE_LIMIT;
+    if (b->dma_unconfirmed) rc = KE_PERM;
+    else if (b->ndma >= KDRV_MAX_DMA || ((uint64_t)b->dma_pages + pages) * 4096 > KDRV_MAX_DMA_TOTAL) rc = KE_LIMIT;
     else if (!(pa = bits ? pmm_alloc_contiguous_below(pages, 1ull << bits) : pmm_alloc_contiguous(pages))) rc = KE_NOMEM;
     if (!rc) {
         uint64_t t;
@@ -832,20 +847,21 @@ static int64_t sys_dma_alloc(bind_t* b, uint64_t bytes, uint64_t bits, uint64_t 
         for (uint64_t i = 0; i < (uint64_t)pages * 4096; i++) z[i] = 0;                 /* чужих данных драйвер не получит */
         uint64_t va = b->dma_next;
         /* Устройство в своём домене VT-d видит только то, что выдано здесь: адрес устройства равен физическому. */
-        if (iommu_map(b->dev, pa, pa, (uint64_t)pages * 4096, IOMMU_R | IOMMU_W) != 0) { pmm_free_contiguous(pa, pages); rc = KE_NOMEM; }
+        uint64_t len = (uint64_t)pages * 4096;
+        int map_rc = iommu_map(b->dev, pa, pa, len, IOMMU_R | IOMMU_W);
+        if (map_rc == IOMMU_E_UNCONFIRMED) rc = dma_rollback(b, pa, pages, map_rc, KE_NOMEM);
+        else if (map_rc != IOMMU_OK) { pmm_free_contiguous(pa, pages); rc = KE_NOMEM; }
         else if (proc_map_phys(va, pa, pages, VMM_WRITE | VMM_NOEXEC) != 0) {
-            iommu_unmap(b->dev, pa, (uint64_t)pages * 4096);
-            pmm_free_contiguous(pa, pages); rc = KE_NOMEM;
+            rc = dma_rollback(b, pa, pages, iommu_unmap(b->dev, pa, len), KE_NOMEM);
         }
         else {
             kdrv_dma_t r = { va, pa, (uint64_t)pages * 4096 };
             if (copy_to_user(out, &r, sizeof r) != 0) {
                 proc_unmap_pages(va, pages);
-                iommu_unmap(b->dev, pa, (uint64_t)pages * 4096);
-                pmm_free_contiguous(pa, pages); rc = KE_ARG;
+                rc = dma_rollback(b, pa, pages, iommu_unmap(b->dev, pa, len), KE_ARG);
             }
             else {
-                b->dma[b->ndma].pa = pa; b->dma[b->ndma].pages = pages; b->ndma++; b->dma_pages += pages;
+                hold_dma(b, pa, pages);
                 b->dma_next += ((uint64_t)pages + 1) * 4096;
             }
         }

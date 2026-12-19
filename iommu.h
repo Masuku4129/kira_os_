@@ -26,7 +26,8 @@ enum {
     IOMMU_E_HW = -6,        /* hardware refused or timed out */
     IOMMU_E_EXIST = -7,     /* overlaps an existing mapping / table full */
     IOMMU_E_NOENT = -8,     /* no such domain or mapping */
-    IOMMU_E_RANGE = -9      /* address beyond what the hardware or the domain can express */
+    IOMMU_E_RANGE = -9,     /* address beyond what the hardware or the domain can express */
+    IOMMU_E_UNCONFIRMED = -10 /* a mapping might have survived; retain its physical pages */
 };
 
 #if defined(__x86_64__)
@@ -48,10 +49,11 @@ int iommu_device_isolated(const pci_dev_t* dev);
 
 /* Let the device DMA to [phys, phys+len) at device address iova. iova and phys must
    have the same offset inside a page; the pages covering the range are mapped. A
-   range overlapping an earlier mapping is refused. */
+   range overlapping an earlier mapping is refused. IOMMU_E_UNCONFIRMED
+   means rollback did not complete; backing pages must not be reused. */
 int iommu_map(const pci_dev_t* dev, uint64_t iova, uint64_t phys, uint64_t len, unsigned rw);
-/* Remove exactly one earlier iommu_map (same set of pages). The IOTLB is
-   invalidated before it returns, so the memory may be reused afterwards. */
+/* Remove exactly one earlier iommu_map (same set of pages).
+   Only IOMMU_OK confirms IOTLB invalidation and permits reuse. */
 int iommu_unmap(const pci_dev_t* dev, uint64_t iova, uint64_t len);
 /* Only IOMMU_OK confirms the domain's tracked DMA mappings are gone.
    On error retain buffers and do not rebind the device. */
