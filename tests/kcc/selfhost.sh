@@ -62,7 +62,9 @@ fi
 
 echo "== корпус: stage2 против stage0 (побайтно) =="
 UINC=$T/uinc; mkdir -p $UINC
-cp kcc/include/* $UINC/; cp tests/kcc/inc/*.h $UINC/       # заголовки программ (libc-lite), не заголовки самого kcc
+# Preserve nested headers too and do not continue on a partial copy.
+cp -RL kcc/include/. "$UINC/" || exit 1
+cp tests/kcc/inc/*.h "$UINC/" || exit 1
 cp $SB/stage2.elf $T/prog2.elf
 total=0
 for f in tests/kcc/native/*.c tests/kcc/exec/*.c tests/kcc/run/*.c; do
