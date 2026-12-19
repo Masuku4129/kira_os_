@@ -9,6 +9,8 @@
 #include "../../fdt.h"
 #include "bootinfo.h"
 #include "fb_arm.h"
+#include "fb.h"
+#include "fbcon.h"
 #include "timer.h"
 #include "cpu.h"
 #include "fpu.h"
@@ -1437,9 +1439,21 @@ void arm_main(uint64_t dtb, uint64_t entry_el) {
     rtc_pl031(fdt);
 
     input_init();
-    if (console_boot_requested(bootinfo, bootinfo_size))
+    int local_console = 0;
+    if (console_boot_requested(bootinfo, bootinfo_size)) {
         kprintf("[KIRA DISPLAY] Console boot requested; graphical shell not started.\n");
-    else if (display_init(0) != 0)
+        if (platform_fb_probe() == 0) {
+            /* The ARM framebuffer compositor copies aligned 64-bit pixel pairs. */
+            const fb_info_t* info = fb_get_info();
+            if (!(info->width & 1u) && !(info->pitch_bytes & 7u) && !(info->phys & 7u)) {
+                fbcon_init(fb_surface());
+                fb_present();
+                local_console = 1;
+            }
+        }
+        kprintf(local_console ? "[KIRA DISPLAY] Local framebuffer console online.\n" :
+                               "[KIRA DISPLAY] Console boot: serial only (no usable platform framebuffer).\n");
+    } else if (display_init(0) != 0)
         kprintf("[KIRA DISPLAY] No screen (no virtio-gpu, ramfb or simple-framebuffer): serial console only.\n");
     virtio_input_init();
     usb_init();              /* USB: xHCI (клавиатура, мышь, планшет, хабы, флешки) - тот же стек, что у x86-64 */
@@ -1451,6 +1465,13 @@ void arm_main(uint64_t dtb, uint64_t entry_el) {
     console_init();                                              /* общая консоль: те же команды, что у x86-64 */
     for (;;) {                                                   /* поток core: консоль и секундные дела */
         console_poll();
+        if (local_console) {
+            int y0 = 0, y1 = 0;
+            if (fbcon_update(&y0, &y1) && y1 > y0) {
+                fb_present_rect(0, y0, fb_surface()->w, y1 - y0);
+                fb_frame_done();
+            }
+        }
         static uint64_t last_sec, seconds;
         if (timer_get_ticks() - last_sec >= TIMER_HZ) {          /* раз в секунду: Разум, опыт, журнал, сборка стеков */
             last_sec = timer_get_ticks();
