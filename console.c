@@ -6,6 +6,7 @@
 #include "input.h"
 #include "proc.h"
 #include "progs.h"
+#include "include/wasm_deadline.h"
 #include "life.h"
 #include "gfxsrv.h"
 #include "experience.h"
@@ -489,6 +490,24 @@ static void cmd_wasm(const char* a) {                       /* модуль WebA
     if (!a || *a != '/') { uart_print("wasm /путь/модуль.wasm: программа WebAssembly (одна для x86-64 и ARM64), модули - в /wasm\n"); return; }
     prog_request_file("wasm", a);
 }
+static void cmd_wasm_timeout(const char* a) {
+    char ms_text[6];
+    unsigned n = 0;
+    while (*a == ' ') ++a;
+    const char* ms = a;
+    while (*a >= '0' && *a <= '9') { ++a; ++n; }
+    if (!n || n >= sizeof ms_text || *a != ' ' || !wasm_deadline_parse_ms(ms, n)) goto usage;
+    while (*a == ' ') ++a;
+    if (*a != '/') goto usage;
+    unsigned path_len = 0; while (a[path_len]) ++path_len;
+    if (path_len < 2 || path_len >= 128) goto usage;
+    for (unsigned i = 0; i < n; ++i) ms_text[i] = ms[i];
+    ms_text[n] = 0;
+    if (prog_request_file_args("wasm", a, ms_text) != 0) uart_print("wasm-timeout: launch queue busy\n");
+    return;
+usage:
+    uart_print("usage: wasm-timeout 1..60000 /path/module.wasm\n");
+}
 static void cmd_view(const char* a) {                       /* то же, что двойной щелчок в Проводнике */
     while (a && *a == ' ') a++;
     if (!a || *a != '/') { uart_print("view /путь/к/файлу: просмотр (текст, PNG, BMP, PPM, шестнадцатерично)\n"); return; }
@@ -763,6 +782,7 @@ static const cmd_t cmds[] = {
     { "bootmode",  0,   "профиль следующей загрузки: bootmode console | desktop", cmd_bootmode },
     { "screenmode",0,   "разрешение на VirtIO: screenmode 1024x768 | 1280x800 | keep | revert", cmd_screenmode },
     { "wasm",      0,   "wasm /путь.wasm: программа WebAssembly (один файл для x86-64 и ARM64; модули в /wasm)", cmd_wasm },
+    { "wasm-timeout", 0, "wasm-timeout МС /путь.wasm: добровольный лимит времени выполнения", cmd_wasm_timeout },
     { "view",      0,   "view /путь: просмотр файла (текст, PNG, BMP, PPM, двоичный) - как двойной щелчок в Проводнике", cmd_view },
     { "paint",     'b', "приложение Ring 3: холст (мышь, клавиши 1-8, c - очистить)", cmd_paint },
     { "run",       0,   "запустить программу с диска: run имя (/bin/имя, проверка иммунитетом)", cmd_run },
@@ -805,9 +825,11 @@ static void cmd_help(const char* a) {
     uart_print("команды (выполняются по Enter):\n");
     for (unsigned i = 0; i < NCMDS; i++) {
         uart_print("  "); uart_print(cmds[i].name);
-        unsigned pad = 12; for (const char* p = cmds[i].name; *p; p++) pad--;
-        if (cmds[i].alias) { uart_print(" ("); uart_putchar(cmds[i].alias); uart_print(")"); pad -= 4; }
-        while ((int)pad-- > 0) uart_putchar(' ');
+        unsigned width = 0; for (const char* p = cmds[i].name; *p; p++) width++;
+        if (cmds[i].alias) { uart_print(" ("); uart_putchar(cmds[i].alias); uart_print(")"); width += 4; }
+        /* Always delimit the command/alias from help, even at full column width. */
+        const unsigned pad = width < 12 ? 12 - width : 1;
+        for (unsigned j = 0; j < pad; j++) uart_putchar(' ');
         uart_print(cmds[i].help); uart_print("\n");
     }
     uart_print("клавиши: Backspace, Ctrl+U стереть строку, Ctrl+C отмена, Ctrl+L очистить, стрелки вверх/вниз - история;\n"

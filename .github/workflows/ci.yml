@@ -420,6 +420,7 @@ jobs:
           python3 ci/arm64_vm.py ci-out/arm64 2>&1 | tee arm64.txt
           python3 ci/memory_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out mem-ci-out/arm64
           python3 ci/kvr_instances_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out kvr-ci-out/arm64
+          python3 ci/kvr_deadline_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out kvr-deadline-ci-out/arm64
           python3 ci/boot_profile_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out bootprofile-ci-out/arm64
           python3 ci/virtio_gpu_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out displaymode-ci-out/arm64 --runtime-mode
           python3 ci/virtio_gpu_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out gpu-ci-out/arm64
@@ -439,6 +440,11 @@ jobs:
         with:
           name: kvr-instances-arm64
           path: kvr-ci-out/arm64/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kvr-deadline-arm64
+          path: kvr-deadline-ci-out/arm64/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -531,6 +537,7 @@ jobs:
         run: |
           sudo apt-get install -y -q --no-install-recommends clang lld
           python3 ci/kvr_instances_vm.py --arch x86 --image kira.iso --disk kira.disk --out kvr-ci-out/x86
+          python3 ci/kvr_deadline_vm.py --arch x86 --image kira.iso --disk kira.disk --out kvr-deadline-ci-out/x86
       - name: Persist and recover the desktop/console boot profile
         if: matrix.shard == 0
         run: python3 ci/boot_profile_vm.py --arch x86 --image kira.iso --disk kira.disk --out bootprofile-ci-out/x86
@@ -550,6 +557,11 @@ jobs:
         with:
           name: kvr-instances-x86
           path: kvr-ci-out/x86/
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.shard == 0
+        with:
+          name: kvr-deadline-x86
+          path: kvr-deadline-ci-out/x86/
       - uses: actions/upload-artifact@v4
         if: always() && matrix.shard == 0
         with:
