@@ -27,7 +27,7 @@
 typedef struct { uint64_t iova; uint32_t pages; uint32_t rw; } imap_t;
 
 typedef struct {
-    uint8_t used, bus, dev, fn, unit;
+    uint8_t used, bus, dev, fn, unit, unconfirmed;
     struct kira_vtd_domain dom;
     imap_t maps[IOMMU_MAX_MAPS];
     uint32_t nmaps;
@@ -258,7 +258,7 @@ int iommu_device_isolated(const pci_dev_t* d) {
     if (!d || !G.active) return 0;
     uint64_t f = spin_lock_irqsave(&G.lock);
     idom_t* x = dom_find(d->bus, d->dev, d->fn);
-    int r = x && x->dom.active && G.on[x->unit];
+    int r = x && !x->unconfirmed && x->dom.active && G.on[x->unit];
     spin_unlock_irqrestore(&G.lock, f);
     return r;
 }
@@ -269,7 +269,12 @@ int iommu_isolate_device(const pci_dev_t* d) {
     int ui = unit_of(d->bus, d->dev, d->fn);
     int rc = IOMMU_OK, rm = -1;
     uint64_t f = spin_lock_irqsave(&G.lock);
-    if (dom_find(d->bus, d->dev, d->fn)) { spin_unlock_irqrestore(&G.lock, f); return IOMMU_OK; }
+    idom_t* prev = dom_find(d->bus, d->dev, d->fn);
+    if (prev) {
+        rc = prev->unconfirmed ? IOMMU_E_HW : IOMMU_OK;
+        spin_unlock_irqrestore(&G.lock, f);
+        return rc;
+    }
     if (ui < 0 || !G.on[ui]) rc = IOMMU_E_NOCOVER;
     else if ((rm = rmrr_of(d->bus, d->dev, d->fn)) >= 0) rc = IOMMU_E_RMRR;
     else {
@@ -281,7 +286,8 @@ int iommu_isolate_device(const pci_dev_t* d) {
             int hr = kira_vtd_domain_create(&x->dom, &G.unit[ui], 0, d->bus, d->dev, d->fn, &G.plat);
             if (hr == KIRA_VTD_OK || x->dom.active) {      /* the domain is live even if the final flush failed */
                 x->used = 1; x->bus = d->bus; x->dev = d->dev; x->fn = d->fn; x->unit = (uint8_t)ui;
-                rc = hr == KIRA_VTD_OK ? IOMMU_OK : IOMMU_E_HW;
+                x->unconfirmed = hr != KIRA_VTD_OK;
+                rc = x->unconfirmed ? IOMMU_E_HW : IOMMU_OK;
             } else rc = hr == KIRA_VTD_MEMORY_FAILED ? IOMMU_E_NOMEM : IOMMU_E_HW;
         }
     }
@@ -290,7 +296,7 @@ int iommu_isolate_device(const pci_dev_t* d) {
     if (rc == IOMMU_OK) uart_print(" isolated: own translation domain, no DMA allowed until buffers are mapped\n");
     else if (rc == IOMMU_E_RMRR) { uart_print(" NOT isolated: named by RMRR "); uart_print_hex(G.info.rmrr[rm].base); uart_print("-"); uart_print_hex(G.info.rmrr[rm].limit); uart_print(", stays passthrough\n"); }
     else if (rc == IOMMU_E_NOCOVER) uart_print(" NOT isolated: no active DMAR unit covers it, stays unrestricted\n");
-    else { uart_print(" NOT isolated: domain setup failed ("); print_err(rc); uart_print("), stays passthrough\n"); }
+    else { uart_print(" NOT isolated: domain setup failed ("); print_err(rc); uart_print("), not admitted for driver DMA\n"); }
     return rc;
 }
 
@@ -299,7 +305,8 @@ int iommu_release_device(const pci_dev_t* d) {
     uint64_t f = spin_lock_irqsave(&G.lock);
     idom_t* x = dom_find(d->bus, d->dev, d->fn);
     int rc = IOMMU_E_NOENT;
-    if (x) {
+    if (x && x->unconfirmed) rc = IOMMU_E_HW;
+    else if (x) {
         rc = kira_vtd_domain_release(&x->dom, &G.plat) == KIRA_VTD_OK ? IOMMU_OK : IOMMU_E_HW;
         if (rc == IOMMU_OK) zero_bytes(x, sizeof *x);
     }
@@ -344,6 +351,7 @@ int iommu_map(const pci_dev_t* d, uint64_t iova, uint64_t phys, uint64_t len, un
     uint64_t f = spin_lock_irqsave(&G.lock);
     idom_t* x = dom_find(d->bus, d->dev, d->fn);
     if (!x || !x->dom.active) rc = IOMMU_E_NOENT;
+    else if (x->unconfirmed) rc = IOMMU_E_HW;
     else if (x->nmaps >= IOMMU_MAX_MAPS || overlaps(x, first, pages)) rc = IOMMU_E_EXIST;
     else {
         uint32_t perm = (rw & IOMMU_R ? KIRA_VTD_MAP_READ : 0) | (rw & IOMMU_W ? KIRA_VTD_MAP_WRITE : 0);
@@ -367,7 +375,8 @@ int iommu_unmap(const pci_dev_t* d, uint64_t iova, uint64_t len) {
     int rc = IOMMU_E_NOENT;
     uint64_t f = spin_lock_irqsave(&G.lock);
     idom_t* x = dom_find(d->bus, d->dev, d->fn);
-    for (uint32_t i = 0; x && i < x->nmaps; i++) {
+    if (x && x->unconfirmed) rc = IOMMU_E_HW;
+    for (uint32_t i = 0; x && !x->unconfirmed && i < x->nmaps; i++) {
         if (x->maps[i].iova != first || x->maps[i].pages != pages) continue;
         rc = IOMMU_OK;
         for (uint32_t p = 0; p < pages; p++)
@@ -379,15 +388,27 @@ int iommu_unmap(const pci_dev_t* d, uint64_t iova, uint64_t len) {
     return rc;
 }
 
-void iommu_unmap_all(const pci_dev_t* d) {
-    if (!d || !G.active) return;
+int iommu_unmap_all(const pci_dev_t* d) {
+    if (!d) return IOMMU_E_ARG;
+    if (!G.active) return IOMMU_E_NONE;
     uint64_t f = spin_lock_irqsave(&G.lock);
     idom_t* x = dom_find(d->bus, d->dev, d->fn);
-    while (x && x->nmaps) {
-        imap_t m = x->maps[--x->nmaps];
-        for (uint32_t p = 0; p < m.pages; p++) (void)kira_vtd_domain_unmap_4k(&x->dom, m.iova + ((uint64_t)p << 12), &G.plat);
+    int rc = !x || !x->dom.active ? IOMMU_E_NOENT : x->unconfirmed ? IOMMU_E_HW : IOMMU_OK;
+    while (rc == IOMMU_OK && x->nmaps) {
+        imap_t m = x->maps[x->nmaps - 1];
+        for (uint32_t p = 0; p < m.pages; p++) {
+            if (kira_vtd_domain_unmap_4k(&x->dom, m.iova + ((uint64_t)p << 12), &G.plat) != KIRA_VTD_OK) {
+                /* A cleared leaf is not confirmation of successful IOTLB invalidation.
+                   Keep the record and block further grants until reboot. */
+                x->unconfirmed = 1;
+                rc = IOMMU_E_HW;
+                break;
+            }
+        }
+        if (rc == IOMMU_OK) x->nmaps--;
     }
     spin_unlock_irqrestore(&G.lock, f);
+    return rc;
 }
 
 /* ---- Faults ---- */

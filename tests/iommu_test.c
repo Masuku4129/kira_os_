@@ -4,7 +4,7 @@
  * decides isolation: the root/context walk with translation types, a 4-level second-level walk with
  * separate read and write permission, an IOTLB that only an invalidation command empties, and the fault
  * recording registers with their write-1-to-clear semantics.
- * One scenario per process (iommu.c keeps global state): iommu_test <A|B|C|D|E>.
+ * One scenario per process (iommu.c keeps global state): iommu_test <A|B|C|D|E|F>.
  */
 #include <stdio.h>
 #include <stdint.h>
@@ -254,6 +254,25 @@ int main(int argc, char** argv) {
     CHECK(logged("VT-d translation enabled on 1 unit"));
     CHECK(logged("0 isolated until a driver asks"));
 
+    if (sc == 'F') {
+        /* No DMA transactions: assert lifecycle acknowledgements only. */
+        CHECK(iommu_isolate_device(d3) == IOMMU_OK);
+        CHECK(iommu_map(d3, 0x10000, 0x20000, 0x2000, IOMMU_R) == IOMMU_OK);
+        CHECK(iommu_unmap_all(d3) == IOMMU_OK && iommu_device_isolated(d3));
+        CHECK(iommu_map(d3, 0x10000, 0x20000, 0x2000, IOMMU_R) == IOMMU_OK);
+        unsigned kept = live_pages;
+        hw_hang = 1;
+        CHECK(iommu_unmap_all(d3) == IOMMU_E_HW);
+        CHECK(!iommu_device_isolated(d3));
+        CHECK(iommu_isolate_device(d3) == IOMMU_E_HW);
+        CHECK(iommu_map(d3, 0x30000, 0x40000, 0x1000, IOMMU_R) == IOMMU_E_HW);
+        CHECK(iommu_release_device(d3) == IOMMU_E_HW);
+        CHECK(iommu_unmap_all(d3) == IOMMU_E_HW);
+        CHECK(live_pages == kept);
+        puts("iommu_test F: confirmed revoke and fail-closed timeout (PASS)");
+        return 0;
+    }
+
     if (sc == 'B') {                                 /* scope-limited unit: uncovered devices are reported, not isolated */
         CHECK(logged("00:00.0 8086:29c0 no DMAR unit covers it"));
         CHECK(logged("00:03.0 1af4:1042 passthrough"));
@@ -357,7 +376,7 @@ int main(int argc, char** argv) {
     CHECK(hw_dma(sid_of(d0), 0x10000100, 0, &pa) != 0);
 
     /* drop everything, then back to pass-through; tables are returned */
-    iommu_unmap_all(d3);
+    CHECK(iommu_unmap_all(d3) == IOMMU_OK);
     CHECK(hw_dma(sid_of(d3), 0x10000100, 0, &pa) != 0);
     CHECK(iommu_release_device(d3) == IOMMU_OK && !iommu_device_isolated(d3));
     CHECK(hw_dma(sid_of(d3), 0xDEAD000, 1, &pa) == 0 && pa == 0xDEAD000);
