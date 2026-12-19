@@ -825,9 +825,11 @@ static void cmd_help(const char* a) {
     uart_print("команды (выполняются по Enter):\n");
     for (unsigned i = 0; i < NCMDS; i++) {
         uart_print("  "); uart_print(cmds[i].name);
-        unsigned pad = 12; for (const char* p = cmds[i].name; *p; p++) pad--;
-        if (cmds[i].alias) { uart_print(" ("); uart_putchar(cmds[i].alias); uart_print(")"); pad -= 4; }
-        while ((int)pad-- > 0) uart_putchar(' ');
+        unsigned width = 0; for (const char* p = cmds[i].name; *p; p++) width++;
+        if (cmds[i].alias) { uart_print(" ("); uart_putchar(cmds[i].alias); uart_print(")"); width += 4; }
+        /* Always delimit the command/alias from help, even at full column width. */
+        const unsigned pad = width < 12 ? 12 - width : 1;
+        for (unsigned j = 0; j < pad; j++) uart_putchar(' ');
         uart_print(cmds[i].help); uart_print("\n");
     }
     uart_print("клавиши: Backspace, Ctrl+U стереть строку, Ctrl+C отмена, Ctrl+L очистить, стрелки вверх/вниз - история;\n"

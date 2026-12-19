@@ -374,6 +374,7 @@ int main(void) {
     {
         static char helptext[16384];
         reset(); feed("help\n");
+        CHECK(has("  wasm-timeout wasm-timeout ")); /* 12-column command still has a separator. */
         strncpy(helptext, out, sizeof helptext - 1);
         int ran = 0, aliases = 0;
         for (char* ln = helptext; ln && *ln; ) {
@@ -386,7 +387,9 @@ int main(void) {
                 if (p[0] == ' ' && p[1] == '(' && p[3] == ')') alias = p[2];
                 if (strncmp(name, "crash-", 6) && strcmp(name, "starve")) {
                     char cmd[48]; snprintf(cmd, sizeof cmd, "%s\n", name);
-                    reset(); feed(cmd); CHECK(!has("неизвестная команда")); ran++;
+                    reset(); feed(cmd);
+                    if (has("неизвестная команда")) fprintf(stderr, "help dispatch failed: %s\n", name);
+                    CHECK(!has("неизвестная команда")); ran++;
                     if (alias && alias != '?') { snprintf(cmd, sizeof cmd, "%c\n", alias); reset(); feed(cmd); CHECK(!has("неизвестная команда")); aliases++; }
                 }
             }
