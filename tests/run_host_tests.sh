@@ -406,8 +406,125 @@ echo "wasm: interpreter output equals native ($(cat $T/w_native.txt | cut -c1-60
 echo "== wasm: WASI 0.1 subset (fd_write, clock, args, errors) in interpreter and JIT, exit code from proc_exit =="
 for mode in jit interp; do
     if [ $mode = interp ]; then export WASM_NOJIT=1; else unset WASM_NOJIT; fi
-    UBSAN_OPTIONS=halt_on_error=1 ASAN_OPTIONS=detect_leaks=0 $T/wasmh build-wasm/wasitest.wasm > $T/wasi_$mode.txt 2>&1 || true
-    grep -q "finished with code 3" $T/wasi_$mode.txt || { echo "WASI ($mode): proc_exit code"; cat $T/wasi_$mode.txt; exit 1; }
+    wasi_rc=0
+    UBSAN_OPTIONS=halt_on_error=1 ASAN_OPTIONS=detect_leaks=0 "$T/wasmh" build-wasm/wasitest.wasm > "$T/wasi_$mode.txt" 2>&1 || wasi_rc=$?
+    [ "$wasi_rc" -eq 3 ] || { echo "WASI ($mode): expected host process exit 3, got $wasi_rc"; cat "$T/wasi_$mode.txt"; exit 1; }
+    grep -Eq '^wasm: finished with code 3 in [0-9]+ ms
+    grep -v "^wasm: " $T/wasi_$mode.txt | cmp -s - tests/wasi_expected.txt || { echo "WASI ($mode): output differs"; cat $T/wasi_$mode.txt; exit 1; }
+done
+unset WASM_NOJIT
+echo "wasm: WASI subset passed (JIT and interpreter)"
+clang -O2 -DKW_NATIVE -w -Iuserland/wasm -o $T/ftest_native userland/wasm/ftest.c -lm
+$T/ftest_native > $T/f_native.txt
+UBSAN_OPTIONS=halt_on_error=1 ASAN_OPTIONS=detect_leaks=0 $T/wasmh build-wasm/ftest.wasm | grep -v "^wasm: " > $T/f_body.txt
+cmp -s $T/f_native.txt $T/f_body.txt || { echo "WASM FLOAT OUTPUT DIFFERS"; cat $T/f_native.txt $T/f_body.txt; exit 1; }
+clang -O2 -DKW_NATIVE -w -Iuserland/wasm -o $T/wgfx_native userland/wasm/wgfx.c
+$T/wgfx_native > $T/g_native.txt
+ASAN_OPTIONS=detect_leaks=0 $T/wasmh build-wasm/wgfx.wasm | grep -v "^wasm: " > $T/g_body.txt
+cmp -s $T/g_native.txt $T/g_body.txt || { echo "WASM GFX OUTPUT DIFFERS"; cat $T/g_native.txt $T/g_body.txt; exit 1; }
+echo "wasm: graphics program (window, f32 frames) equals native ($(head -1 $T/g_native.txt))"
+echo "wasm: f32/f64 interpreter output equals native ($(cat $T/f_native.txt | cut -c1-70)...)"
+clang -O2 -DKW_NATIVE -w -Iuserland/wasm -o $T/wmix_native userland/wasm/wmix.c
+$T/wmix_native > $T/m_native.txt
+for mod in wmix wmix0; do
+    UBSAN_OPTIONS=halt_on_error=1 ASAN_OPTIONS=detect_leaks=0 $T/wasmh build-wasm/$mod.wasm | grep -v "^wasm: " > $T/m_body.txt
+    cmp -s $T/m_native.txt $T/m_body.txt || { echo "WASM $mod OUTPUT DIFFERS"; cat $T/m_native.txt $T/m_body.txt; exit 1; }
+done
+echo "wasm: calls, call_indirect, i64, br_table, loops, 8/16-bit memory, memory.copy, f64 (-O2 and -O0 builds) equal native"
+$CC -O1 -g -w -DWASM_FUEL -I. -fsanitize=address,undefined -o $T/wasmfz tests/wasm_host.c -lm
+for mod in wtest ftest wgfx wmix wmix0; do
+    UBSAN_OPTIONS=halt_on_error=1 ASAN_OPTIONS=detect_leaks=0 $T/wasmfz fuzz build-wasm/$mod.wasm 3000 > $T/wfz.out 2>&1 || { tail -5 $T/wfz.out; exit 1; }
+    tail -1 $T/wfz.out
+done
+$CC -O2 -w -I. -o $T/wasmfast tests/wasm_host.c -lm
+$CC -O2 -w -I. -o $T/wasmfast tests/wasm_host.c -lm
+# JIT x86-64 (то же самое на ARM64 недоступно: там только интерпретатор): те же модули с WASM_NOJIT=1 тоже равны эталону; JIT против интерпретатора
+# на сгенерированных модулях (каждая команда с граничными значениями, ловушки, случайные программы, глубокие выражения); fuzz испорченных модулей без JIT
+for mod in wtest ftest wgfx; do
+    WASM_NOJIT=1 ASAN_OPTIONS=detect_leaks=0 $T/wasmh build-wasm/$mod.wasm | grep -v "^wasm: " > $T/nj_$mod.txt
+done
+cmp -s $T/w_native.txt $T/nj_wtest.txt && cmp -s $T/f_native.txt $T/nj_ftest.txt && cmp -s $T/g_native.txt $T/nj_wgfx.txt || { echo "WASM INTERPRETER-ONLY OUTPUT DIFFERS"; exit 1; }
+echo "wasm: interpreter-only mode (WASM_NOJIT=1, as on ARM64) equals native too"
+for mod in wtest wgfx wmix0; do
+    WASM_NOJIT=1 UBSAN_OPTIONS=halt_on_error=1 ASAN_OPTIONS=detect_leaks=0 $T/wasmfz fuzz build-wasm/$mod.wasm 1500 > $T/wfz.out 2>&1 || { tail -5 $T/wfz.out; exit 1; }
+    tail -1 $T/wfz.out | sed 's/^/(interpreter only) /'
+done
+mkdir -p $T/wd
+UBSAN_OPTIONS=halt_on_error=1 ASAN_OPTIONS=detect_leaks=0 tests/wasm_diff.sh $T/wasmh $T/wd 40 > $T/wdiff.out 2>&1 || { tail -20 $T/wdiff.out; exit 1; }
+tail -1 $T/wdiff.out | sed 's/^/(ASan+UBSan) /'
+tests/wasm_diff.sh $T/wasmfast $T/wd 600 > $T/wdiff.out 2>&1 || { tail -20 $T/wdiff.out; exit 1; }
+tail -1 $T/wdiff.out
+# скорость: JIT быстрее интерпретатора не менее чем в 2 раза на wgfx (по лучшему из трёх прогонов; на хосте измерено ~3.3)
+best() { local b=999999 t; for i in 1 2 3; do t=$(env $1 $T/wasmfast build-wasm/wgfx.wasm | grep -o "in [0-9]* ms" | grep -o "[0-9]*"); [ "$t" -lt "$b" ] && b=$t; done; echo $b; }
+tj=$(best X=1); ti=$(best WASM_NOJIT=1)
+echo "wasm: wgfx 31 frames (unsanitized -O2 build): JIT $tj ms, interpreter $ti ms, speedup x$(( ti / (tj ? tj : 1) )).$(( ti * 10 / (tj ? tj : 1) % 10 ))"
+[ $(( ti )) -ge $(( 2 * tj )) ] || { echo "WASM JIT SPEEDUP BELOW 2x"; exit 1; }
+
+$CC $FLAGS -fsanitize=address,undefined -o $T/audio tests/audio_test.c audio.c -lm
+$T/audio
+$CC $FLAGS -fsanitize=address,undefined -o $T/sb16 tests/sb16_test.c sb16.c
+$T/sb16
+$CC $FLAGS -fsanitize=address,undefined -o $T/net tests/net_test.c net.c
+$T/net
+$CC $FLAGS -ffunction-sections -fdata-sections -fsanitize=address,undefined -Wl,--gc-sections -o $T/udp-xmit tests/udp_xmit_test.c ip6.c
+$T/udp-xmit
+echo "== IPv4/IPv6 fragment reassembly (all orders, overlaps, duplicates, oversize, TTL, memory limits) =="
+$CC $FLAGS -fsanitize=address,undefined -o $T/ipfrag tests/ipfrag_test.c ipfrag.c
+$T/ipfrag
+echo "== IPv6 (text forms RFC 4291/5952, EUI-64/SLAAC, pseudo-header checksums, ND/RA, extension headers) =="
+$CC $FLAGS -fsanitize=address,undefined -o $T/ip6 tests/ip6_test.c ip6.c
+$T/ip6
+echo "== X.509 and TLS 1.3 client against OpenSSL =="
+$CC $FLAGS -Iuserland -fsanitize=address,undefined -o $T/pk tests/pk_test.c pk.c crypto.c sha256.c
+python3 -I ci/pkgen.py $T/pkx.txt        # Ed25519 и RSA-PSS (разные хэши, MGF1, соль) от python cryptography/OpenSSL
+$T/pk $T/pkx.txt
+python3 -I ci/mkchain.py $T/chain >/dev/null
+$CC -O1 -Wall -o $T/pem2der tools/pem2der.c
+SYSROOTS=""
+for b in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt $PREFIX/etc/tls/cert.pem; do
+    [ -f "$b" ] && $T/pem2der "$b" $T/sysroots.der >/dev/null && SYSROOTS=$T/sysroots.der && break
+done
+$CC $FLAGS -Iuserland -fsanitize=address,undefined -o $T/x509 tests/x509_test.c userland/x509.c pk.c crypto.c sha256.c
+$T/x509 $T/chain $SYSROOTS
+$CC $FLAGS -DTLS_HOST -Itests -Iuserland -fsanitize=address,undefined -o $T/tls tests/tls_host.c userland/tls.c userland/x509.c pk.c crypto.c sha256.c
+tls_run() {   # порт, ключ сервера, ожидание
+    python3 ci/https_once.py --port $1 $2 > $T/tls_srv.log 2>&1 &
+    for i in $(seq 1 50); do grep -q ready $T/tls_srv.log 2>/dev/null && break; sleep 0.1; done
+    $T/tls $1 $T/chain/root.der $3
+}
+tls_run 18443 "--chain $T/chain" ok
+tls_run 18444 "--self $T/chain" untrusted
+tls_run 18446 "--chain $T/chain --prefix ed_" ed           # сервер и промежуточный Ed25519, схема 0x0807
+tls_run 18447 "--chain $T/chain --prefix pss_" pss         # ключ id-RSASSA-PSS, схемы 0x0809-0x080b
+ossl_run() {   # порт, режим клиента, число соединений, доп. параметры s_server (OCSP-ответ и т.п.)
+    p=$1; m=$2; k=$3; shift 3
+    openssl s_server -quiet -accept $p -cert $T/chain/leaf.pem -key $T/chain/leaf.key -cert_chain $T/chain/inter.pem \
+        -tls1_3 -www -naccept $k "$@" > $T/ossl.log 2>&1 &
+    sleep 1
+    $T/tls $p $T/chain/root.der $m
+}
+ossl_run 18445 aes 1 -ciphersuites TLS_AES_128_GCM_SHA256
+ossl_run 18448 ocsp-none 1
+for o in good deleg; do ossl_run 18449 ocsp-$o 1 -status_file $T/chain/ocsp_$o.der; done
+for o in revoked forged other; do ossl_run 18449 ocsp-$o 1 -status_file $T/chain/ocsp_$o.der; done
+for o in stale unknown; do ossl_run 18449 ocsp-$o 1 -status_file $T/chain/ocsp_$o.der; done
+ossl_run 18450 resume 3
+if [ "${KIRA_SKIP_DRIVER_E2E:-0}" != 1 ]; then
+    echo "== drvget целиком на хосте: TLS-сервер, install, confirm, сборка kcc, /drv =="
+    bash tests/drvget_e2e.sh $T/e2e
+else
+    echo "Driver installer E2E: covered by driver-e2e job"
+fi
+
+if [ "${KIRA_SKIP_KCC:-0}" != 1 ]; then
+    echo "== kcc (препроцессор, лексер, разбор, типы, IR; сверка с clang; fuzz; ASAN/UBSAN) =="
+    bash tests/kcc/run.sh
+else
+    echo "KCC compiler suite: covered by kcc-tests job"
+fi
+rm -rf $T
+echo "ALL HOST TESTS PASSED"
+ "$T/wasi_$mode.txt" || { echo "WASI ($mode): proc_exit completion record"; cat "$T/wasi_$mode.txt"; exit 1; }
     grep -v "^wasm: " $T/wasi_$mode.txt | cmp -s - tests/wasi_expected.txt || { echo "WASI ($mode): output differs"; cat $T/wasi_$mode.txt; exit 1; }
 done
 unset WASM_NOJIT
