@@ -75,6 +75,8 @@ int kira_smmu_v3_sync(struct kira_smmu *smmu,
    the SID and serialize controller enable/disable externally. */
 int kira_smmu_v3_set_deny(struct kira_smmu *smmu, const struct kira_smmu_platform *platform,
                           uint32_t sid, int valid);
+/* The queue remains poisoned on timeout; retry until the stop is acknowledged.
+   This operation never transfers ownership of controller allocations. */
 int kira_smmu_v3_disable(struct kira_smmu *smmu,
                          const struct kira_smmu_platform *platform);
 
