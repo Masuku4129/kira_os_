@@ -118,6 +118,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: repository inventory, shell/Python syntax and architecture gaps
         run: python3 ci/audit_inventory.py --out ci-out/audit
+      - name: build identity manifest tests
+        run: python3 ci/test_build_manifest.py
       - name: validate embedded Python in packaging script
         run: |
           python3 - <<'PY'
@@ -299,6 +301,8 @@ jobs:
           path: ci-out/uefi/EFI/
       - name: binary runtime dependency audit (ISO + KiraFS)
         run: python3 ci/audit_image.py --iso kira.iso --disk kira.disk --kfstool tools/kfstool --out ci-out/image-audit.json
+      - name: record x86-64 QEMU image provenance
+        run: python3 ci/build_manifest.py create --profile x86-qemu --commit "$(git rev-parse HEAD)"
       - uses: actions/upload-artifact@v4
         with:
           name: vm-symbols
@@ -312,6 +316,7 @@ jobs:
             kira.bin
             kira-bios.img
             kira-grub.iso
+            x86-qemu-manifest.json
             ci-out/image-audit.json
       - uses: actions/upload-artifact@v4
         with:
@@ -333,12 +338,15 @@ jobs:
         run: |
           python3 ci/audit_image.py --iso ci-out/release/kira.iso --disk ci-out/release/kira_disk.img --kfstool tools/kfstool --out ci-out/release/image-audit.json
           python3 ci/release_image.py ci-out/release/image-audit.json
+      - name: record x86-64 upgrade image provenance
+        run: python3 ci/build_manifest.py create --profile x86-upgrade --root ci-out/release --commit "$(git rev-parse HEAD)"
       - uses: actions/upload-artifact@v4
         with:
           name: kira-release-image
           path: |
             ci-out/release/kira.iso
             ci-out/release/kira_disk.img
+            ci-out/release/x86-upgrade-manifest.json
       - uses: actions/upload-artifact@v4
         with:
           name: kira-release-image-audit
@@ -395,14 +403,16 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends clang lld llvm qemu-system-arm ipxe-qemu dosfstools mtools python3-pil python3-cryptography ca-certificates openssl
       - name: build ARM64 (clang, -Werror)
         run: ./build_arm64.sh && ci/make_flash.sh
+      - name: record ARM64 QEMU image provenance
+        run: python3 ci/build_manifest.py create --profile arm64-qemu --commit "$(git rev-parse HEAD)"
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: kira-arm64-image
           path: |
             kira-arm64.img
             kira-arm64.disk
-          if-no-files-found: ignore
+            arm64-qemu-manifest.json
+          if-no-files-found: error
       - name: "scenarios (QEMU virt - GICv2/GICv3, 1-8 cores, EL1/EL2, exception vectors)"
         id: arm64-qemu
         run: |
@@ -463,6 +473,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: kira-image
+      - name: verify the x86-64 image bundle matches this checkout
+        run: python3 ci/build_manifest.py verify --profile x86-qemu --commit "$(git rev-parse HEAD)"
       - name: KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

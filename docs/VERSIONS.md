@@ -2,6 +2,12 @@
 
 Номера `dev-ГГГГ.ММ.ДД.N` обозначают проверяемые контрольные точки `main`, а не релизы. Для воспроизведения используйте полный SHA из строки версии, не текущее состояние ветки. Номер не переносится на другой коммит. Не присваивайте версию непроверенному дереву: сначала CI общего PR, затем слияние, затем запись SHA и ссылок на CI. Публикация релиза проходит отдельно по [релизным критериям](RELEASE_GAPS.md).
 
+## dev-2026.12.19.2
+
+- Код в `main`: [`63fce9f1ce66f8fb39baf7478256ef58687302df`](https://github.com/Masuku4129/kira_os_/commit/63fce9f1ce66f8fb39baf7478256ef58687302df), без различий в файлах с проверенным деревом [`a7dd41577f27df6dfa818c76d7779d5adebf5e15`](https://github.com/Masuku4129/kira_os_/commit/a7dd41577f27df6dfa818c76d7779d5adebf5e15).
+- [PR #192](https://github.com/Masuku4129/kira_os_/pull/192), [прошедший CI](https://github.com/Masuku4129/kira_os_/actions/runs/50514826469), [CI после слияния](https://github.com/Masuku4129/kira_os_/actions/runs/50516099086).
+- Образы x86‑64 для QEMU, обновления x86‑64 и ARM64 для QEMU теперь получают [манифест сборки](BUILD_PROVENANCE.md) с точным SHA исходного checkout и контрольными суммами файлов. Перед x86 QEMU CI сверяет комплект образов. Код ядра и релизная политика не изменились.
+
 ## dev-2026.12.19.1
 
 - Код в `main`: [`90e538a6dd1588733df6be477dd45a40eefa0c30`](https://github.com/Masuku4129/kira_os_/commit/90e538a6dd1588733df6be477dd45a40eefa0c30). Точное проверенное дерево: [`94a16c22dac9e6ba528ff923210b21f6927d7560`](https://github.com/Masuku4129/kira_os_/commit/94a16c22dac9e6ba528ff923210b21f6927d7560). После слияния GitHub не показывает различий файлов между этими SHA.
