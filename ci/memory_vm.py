@@ -16,7 +16,9 @@ FIELDS = ("free_kib", "used_blocks", "used_bytes", "slab_pages", "large_pages")
 MEM_RESULT = rb"\[TEST\] (heap|PMM|VMM|VMM lifecycle): PASS"
 WASM_RESULT = rb"wtest: fib\(24\)=46368 primes<20000=2262 sort=ad642057dcc4b702 switch=4148393079 ops=ba422c8d525a9aea sext=269715"
 NONZERO_RESULT = rb"wexit: completed, returning status 7"
-EXIT = rb"\[KIRA PROC\] pid (\d+) 'wasm' finished, exit code (%d), address space destroyed \(([1-9]\d*) pages returned to PMM\)"
+_EXIT_STATUS = rb"\[KIRA PROC\] pid (\d+) 'wasm' finished, exit code %d, address space destroyed \(([1-9]\d*) pages returned to PMM\)"
+# Shared with the KVR overlap test: match a successful exit and capture PID/pages.
+EXIT = _EXIT_STATUS % 0
 FATAL = re.compile(rb"\[KIRA (?:KERNEL PANIC|FATAL|VMM ERROR)\]|\[TEST\] (?:heap|PMM|VMM|VMM lifecycle): FAIL")
 
 
@@ -70,9 +72,7 @@ class Guest:
         module, marker, code = ("wexit", NONZERO_RESULT, 7) if nonzero else ("wtest", WASM_RESULT, 0)
         start = self.command(f"wasm /wasm/{module}.wasm")
         ran = self.expect(marker, start)
-        pid, status, pages = map(int, self.expect(EXIT % code, start + ran.end()).groups())
-        if status != code:
-            raise RuntimeError(f"unexpected WASM exit status: {status}, wanted {code}")
+        pid, pages = map(int, self.expect(_EXIT_STATUS % code, start + ran.end()).groups())
         # Keep well below normal process admission limits; wait rather than change the policy.
         time.sleep(0.6)
         return pid, pages

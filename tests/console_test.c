@@ -1,5 +1,5 @@
 // Командная строка консоли: ввод накапливается и выполняется по Enter, Backspace, история, clear.
-// Все внешние службы ядра заменены заглушками; UART и клавиатура - сценарий символов.
+// Внешние службы ядра моделируются; UART и клавиатура - сценарий символов.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +12,7 @@
 #include "life.h"
 #include "mind_sys.h"
 #include "heap.h"
+#include "pmm.h"
 #include "vmm.h"
 #include "immune.h"
 #include "sched.h"
@@ -131,10 +132,44 @@ uint32_t apic_get_id(void) { return 0; }
 void heap_get_stats(heap_stats_t* h) { memset(h, 0, sizeof *h); }
 void* kmalloc(size_t n) { return malloc(n); }
 void kfree(void* p) { free(p); }
+/* The console fixture owns a small, identity-mapped RAM model. The real
+   x86 and ARM allocators are tested separately by the host and guest suites. */
+enum { MOCK_PMM_PAGES = 16 };
+static _Alignas(4 * PMM_PAGE_SIZE) uint8_t mock_pmm[MOCK_PMM_PAGES][PMM_PAGE_SIZE];
+static uint32_t mock_pmm_busy;
+static int mock_pmm_enabled;
+
 uint32_t pmm_get_free_memory_kb(void) { return 0; }
 uint32_t pmm_get_total_memory_kb(void) { return 0; }
-uint64_t pmm_alloc_page(void) { return 0; }
-int pmm_free_page(uint64_t p) { (void)p; return -1; }
+uint64_t pmm_alloc_contiguous_aligned_below(uint32_t pages, uint32_t align,
+                                            uint64_t limit) {
+    if (!mock_pmm_enabled || !pages || pages > MOCK_PMM_PAGES ||
+        !align || (align & (align - 1))) return 0;
+    for (unsigned i = 0; i <= MOCK_PMM_PAGES - pages; i++) {
+        const uint64_t address = (uintptr_t)mock_pmm[i];
+        const uint64_t bytes = (uint64_t)pages * PMM_PAGE_SIZE;
+        if ((address / PMM_PAGE_SIZE) % align || address >= limit ||
+            bytes > limit - address) continue;
+        const uint32_t mask = ((1u << pages) - 1u) << i;
+        if (mock_pmm_busy & mask) continue;
+        mock_pmm_busy |= mask;
+        return address;
+    }
+    return 0;
+}
+int pmm_free_contiguous(uint64_t p, uint32_t pages) {
+    const uint64_t start = (uintptr_t)mock_pmm;
+    if (!mock_pmm_enabled || p < start || p - start >= sizeof mock_pmm ||
+        (p - start) % PMM_PAGE_SIZE || !pages) return -1;
+    const unsigned i = (p - start) / PMM_PAGE_SIZE;
+    if (pages > MOCK_PMM_PAGES - i) return -1;
+    const uint32_t mask = ((1u << pages) - 1u) << i;
+    if ((mock_pmm_busy & mask) != mask) return -1;
+    mock_pmm_busy &= ~mask;
+    return 0;
+}
+uint64_t pmm_alloc_page(void) { return pmm_alloc_contiguous_aligned_below(1, 1, UINT64_MAX); }
+int pmm_free_page(uint64_t p) { return pmm_free_contiguous(p, 1); }
 int vmm_translate(uint64_t v, uint64_t* p) { (void)v; (void)p; return -1; }
 uint64_t vmm_space_create(void) { return 0; }
 int vmm_space_map(uint64_t r, uint64_t v, uint64_t p, uint64_t f) { (void)r; (void)v; (void)p; (void)f; return -1; }
@@ -303,6 +338,15 @@ int main(void) {
     CHECK(has("failed to save profile") && console_boot_requested(0, 0));
     reset(); boot_write_error = 0; feed("bootmode desktop\n");
     CHECK(has("desktop saved") && !console_boot_requested(0, 0));
+    /* Test the new PMM console status with a real, bounded fixture model. */
+    mock_pmm_enabled = 1;
+    reset(); feed("test mem\n");
+    CHECK(has("[TEST] PMM bounded window: PASS (aligned exhaustion and reuse)"));
+    CHECK(has("[TEST] PMM: PASS") && mock_pmm_busy == 0);
+    mock_pmm_enabled = 0;
+    reset(); feed("test mem\n");
+    CHECK(has("[TEST] PMM bounded window: FAIL") && has("[TEST] PMM: FAIL"));
+    puts("console: PMM bounded-window PASS/FAIL and page cleanup verified");
     /* каждая команда и каждый псевдоним из help находятся в таблице и выполняются (опасные тесты, останавливающие систему, пропускаются) */
     {
         static char helptext[16384];
