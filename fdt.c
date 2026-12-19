@@ -334,6 +334,28 @@ int fdt_simplefb(const void* fdt, fdt_fb_t* fb) {
     return 0;
 }
 
+int fdt_smmuv3_registers(const void* fdt, int provider, uint64_t* base, uint64_t* size) {
+    if (!fdt || provider < 0 || !base || !size ||
+        !fdt_compatible(fdt, provider, "arm,smmu-v3") || !fdt_node_enabled(fdt, provider)) return -1;
+
+    /* Only the CPU's physical bus is supported here. Nested bus addresses
+       must not be interpreted as physical without a ranges translator. */
+    int root = fdt_root(fdt);
+    if (root < 0 || fdt_parent(fdt, provider) != root) return -1;
+    uint32_t ac = 2, sc = 1, len;
+    if ((fdt_prop(fdt, root, "#address-cells", 0) && fdt_prop_u32(fdt, root, "#address-cells", &ac)) ||
+        (fdt_prop(fdt, root, "#size-cells", 0) && fdt_prop_u32(fdt, root, "#size-cells", &sc)) ||
+        ac < 1 || ac > 2 || sc < 1 || sc > 2) return -1;
+    if (!fdt_prop(fdt, provider, "reg", &len) || len != 4u * (ac + sc)) return -1;
+
+    uint64_t addr, bytes;
+    if (fdt_reg(fdt, provider, 0, &addr, &bytes) || !addr ||
+        ((addr | bytes) & 0xFFFu) || bytes < 0x20000u) return -1;
+    *base = addr;
+    *size = bytes;
+    return 0;
+}
+
 /* Read-only lookup for the single-controller, PCI requester-ID scope of our
  * first SMMUv3 backend. Masked aliases and overlapping output ranges are
  * refused: they cannot establish a one-requester/one-stream relationship. */
@@ -358,8 +380,8 @@ int fdt_pci_smmuv3_route(const void* fdt, int pci, uint16_t rid, int* provider, 
         }
     }
     uint32_t cells;
-    if (target < 0 || !fdt_node_enabled(fdt, target) ||
-        !fdt_compatible(fdt, target, "arm,smmu-v3") ||
+    uint64_t mmio_base, mmio_size;
+    if (fdt_smmuv3_registers(fdt, target, &mmio_base, &mmio_size) ||
         fdt_prop_u32(fdt, target, "#iommu-cells", &cells) != 0 || cells != 1) return -1;
 
     int found = 0;

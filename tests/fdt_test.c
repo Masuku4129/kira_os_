@@ -54,7 +54,15 @@ static unsigned build(void) {
         { uint32_t r[] = { 0, 0x3c000000, 0, 800 * 600 * 4 }; pcells("reg", r, 4); }
         p1("width", 800); p1("height", 600); p1("stride", 3200); pstr("format", "a8r8g8b8", 9); end();
       begin("smmuv3@9050000"); pstr("compatible", "arm,smmu-v3", sizeof "arm,smmu-v3");
+        { uint32_t r[] = { 0, 0x09050000, 0, 0x20000 }; pcells("reg", r, 4); }
         p1("#iommu-cells", 1); p1("phandle", 17); end();
+      begin("smmu-multi@9060000"); pstr("compatible", "arm,smmu-v3", sizeof "arm,smmu-v3");
+        { uint32_t r[] = { 0, 0x09060000, 0, 0x20000, 0, 0x09100000, 0, 0x20000 }; pcells("reg", r, 8); }
+        end();
+      begin("soc"); p1("#address-cells", 2); p1("#size-cells", 2);
+        begin("smmu-bus@10000"); pstr("compatible", "arm,smmu-v3", sizeof "arm,smmu-v3");
+          { uint32_t r[] = { 0, 0x10000, 0, 0x20000 }; pcells("reg", r, 4); } end();
+      end();
       begin("pcie@10000000"); pstr("compatible", "pci-host-ecam-generic", sizeof "pci-host-ecam-generic");
         { uint32_t m[] = { 0x100, 17, 0x300, 16, 0x200, 17, 0x400, 16 }; pcells("iommu-map", m, 8); }
         p1("iommu-map-mask", 0xFFFFFFFFu);
@@ -116,6 +124,25 @@ int main(void) {
     CHECK(fdt_pci_smmuv3_route(blob, pci, 0x10F, &provider, &sid) == 0 && provider == smmu && sid == 0x30F);
     CHECK(fdt_pci_smmuv3_route(blob, pci, 0x200, &provider, &sid) == 0 && provider == smmu && sid == 0x400);
     CHECK(fdt_pci_smmuv3_route(blob, pci, 0x110, &provider, &sid) == 1 && sid == 0x400);
+    CHECK(fdt_smmuv3_registers(blob, smmu, &a, &s) == 0 && a == 0x09050000 && s == 0x20000);
+    CHECK(fdt_smmuv3_registers(blob, fdt_find_path(blob, "/smmu-multi"), &a, &s) != 0);
+    CHECK(fdt_smmuv3_registers(blob, fdt_find_path(blob, "/soc/smmu-bus"), &a, &s) != 0);
+    CHECK(a == 0x09050000 && s == 0x20000);  /* Outputs do not change on failure. */
+    uint8_t* aperture = (uint8_t*)fdt_prop(blob, smmu, "reg", 0);
+    CHECK(aperture != 0);
+    if (aperture) {
+        be(aperture + 12, 0x1000);
+        CHECK(fdt_pci_smmuv3_route(blob, pci, 0x200, &provider, &sid) == -1 && sid == 0x400);
+        be(aperture + 12, 0x20000);
+        be(aperture + 4, 0x09050001);
+        CHECK(fdt_smmuv3_registers(blob, smmu, &a, &s) != 0);
+        be(aperture, 0xFFFFFFFFu);
+        be(aperture + 4, 0xFFFF0000u);
+        CHECK(fdt_smmuv3_registers(blob, smmu, &a, &s) != 0);
+        be(aperture, 0);
+        be(aperture + 4, 0x09050000);
+        CHECK(fdt_pci_smmuv3_route(blob, pci, 0x200, &provider, &sid) == 0 && sid == 0x400);
+    }
     uint8_t* map = (uint8_t*)fdt_prop(blob, pci, "iommu-map", 0);
     uint8_t* mask = (uint8_t*)fdt_prop(blob, pci, "iommu-map-mask", 0);
     if (map && mask) {
