@@ -95,12 +95,40 @@ def expected_done(seed):
     return rb"kvr: done=" + seed + b" state=" + f"{value:016x}".encode()
 
 
+
+def warm_stack_peak(g, result):
+    before = g.settled()
+    starts = [launch(g, MODULE) for _ in range(3)]
+    pids = {pid for _, pid, _ in starts}
+    if len(pids) != 3:
+        raise RuntimeError("expected three distinct warm-up PIDs")
+    last_start, _, _ = starts[-1]
+    peak = last_start + g.expect(BEGIN, last_start).end()
+    if re.search(DONE + b"|" + EXIT, g.data[starts[0][0]:peak]):
+        raise RuntimeError("warm-up did not reach three concurrent kernel stacks")
+    returned = {}
+    for _, pid, seed in starts:
+        g.expect(expected_done(seed), peak)
+        returned[pid] = int(g.expect(cleanup_pattern(pid, 0), peak)[1])
+    after = g.settled()
+    result["self_exit_stack_warmup"] = {
+        "before": dict(zip(FIELDS, before)),
+        "after": dict(zip(FIELDS, after)),
+        "pages_returned": returned,
+    }
+    # Both architectures recycle mapped 16 KiB kernel stacks by slot. Two
+    # already overlapped above; reaching the third can reserve one more.
+    if after[1:] != before[1:] or before[0] - after[0] not in (0, 16):
+        raise RuntimeError(f"unexpected stack-pool warm-up delta: {before} -> {after}")
+    return after
+
+
 def exercise_self_exit(g, result):
     warm, warm_pid, seed = launch(g, EXIT_MODULE)
     if g.expect(INTENT, warm)[1] != seed:
         raise RuntimeError("self-exit warm-up seed mismatch")
     g.expect(cleanup_pattern(warm_pid, 7), warm)
-    baseline = g.settled()
+    baseline = warm_stack_peak(g, result)
 
     early, early_pid, early_seed = launch(g, EXIT_MODULE)
     peer, peer_pid, peer_seed = launch(g, MODULE)
@@ -128,11 +156,11 @@ def exercise_self_exit(g, result):
     again_pages = int(g.expect(cleanup_pattern(again_pid, 0), again_ready)[1])
     result["self_exit"] = {
         "baseline": dict(zip(FIELDS, baseline)),
-        "after": dict(zip(FIELDS, g.settled(baseline))),
         "early": {"pid": early_pid, "code": 7, "pages": int(early_done[1])},
         "peer": {"pid": peer_pid, "code": 0, "pages": peer_pages},
         "subsequent": {"pid": again_pid, "code": 0, "pages": again_pages},
     }
+    result["self_exit"]["after"] = dict(zip(FIELDS, g.settled(baseline)))
 
 
 def run(a):
