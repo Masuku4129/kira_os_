@@ -11,6 +11,7 @@
 #include "pmm.h"
 #include "uart.h"
 #include "wm.h"
+#include "wallpaper.h"
 #include "input.h"
 #include "experience.h"
 #include "gfxsrv.h"
@@ -680,6 +681,18 @@ static void wm_release(void* ptr, uint64_t bytes) {
         (void)pmm_free_contiguous((uint64_t)(uintptr_t)ptr, (uint32_t)pages);
 }
 
+static void load_wallpaper(void) {
+    const char* path = "/etc/wallpaper.kwp";
+    kfs_stat_t st;
+    if (vfs_stat(path, &st) != 0 || st.type != KFS_FILE || st.size < 12 ||
+        st.size > WALLPAPER_MAX_BYTES) return;
+    uint8_t* buf = wm_alloc(st.size);
+    if (!buf) return;
+    if (vfs_read(path, 0, buf, (size_t)st.size) == (int64_t)st.size)
+        (void)wm_wallpaper_apply(buf, (size_t)st.size);
+    wm_release(buf, st.size);
+}
+
 int display_init(unsigned long mbi) {
     framegov_init(&gov);
     /* кадровый буфер от загрузчика (multiboot), иначе - virtio-gpu по PCI (QEMU virt на ARM64, машины без VBE) */
@@ -689,6 +702,7 @@ int display_init(unsigned long mbi) {
     if (rc != 0) return rc;
     wm_ops_t ops = { wm_alloc, on_visibility, on_input, on_launch, on_resize, on_tab, on_side_alt, wm_release };
     wm_init(fb_surface(), &ops);
+    load_wallpaper();
     surface_t* fbs = fb_surface();
     w_con = wm_create_ex("Терминал", WM_AUTO, WM_AUTO, CON_W, CON_H, WM_RESIZABLE, fbs->w, fbs->h);   // можно растянуть до размера экрана
     if (w_con < 0) { uart_print("[KIRA DISPLAY] cannot allocate window surfaces.\n"); return -7; }

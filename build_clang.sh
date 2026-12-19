@@ -165,6 +165,7 @@ ROOTS_N=$([ -n "$ROOTS_SRC" ] && tools/pem2der "$ROOTS_SRC" tools/roots.der)
 [ -n "$ROOTS_N" ] && echo "[*] Корневые сертификаты: $ROOTS_N из $ROOTS_SRC" || echo "[!] Связки корневых сертификатов нет (пакет ca-certificates): fetch https откажется проверять сервер"
 [ -n "$ROOTS_N" ] && tools/kfstool kira.disk put /etc/ssl/roots.der tools/roots.der
 tools/kfstool kira.disk put /etc/ssl/drivers.index drivers/index.txt
+python3 tools/put_spatial_wallpaper.py kira.disk
 # Семя опыта Разума (получено в QEMU workflow mind-train): стартовые веса предвидения и подсказки по рычагам, если своего опыта на диске нет
 [ -f data/mind_seed.bin ] && tools/kfstool kira.disk put /etc/mind_seed.bin data/mind_seed.bin >/dev/null
 
@@ -266,7 +267,7 @@ case "$1" in
         [ -d "$OUT" ] || { echo "[!] Нет папки $OUT (в Termux: termux-setup-storage; в proot - проверьте, что /storage примонтирован)"; exit 1; }
         source tools/android_disk_transaction.sh
         update_existing_kira_disk() {
-            local disk="$1" t e w h
+            local disk="$1" t e w h etc_entries
             tools/kfstool "$disk" ls / >/dev/null || return 1   # do not format an unknown existing image
             for t in $TESTPROGS; do tools/kfstool "$disk" rm "/bin/$t" >/dev/null || return 1; done
             # Удалить учебные unsigned EDU-пакеты из ранее собранных образов; пользовательские драйверы не трогать.
@@ -281,7 +282,12 @@ case "$1" in
             if [ -n "$ROOTS_N" ]; then
                 tools/kfstool "$disk" put /etc/ssl/roots.der tools/roots.der >/dev/null || return 1
             fi
-            tools/kfstool "$disk" put /etc/ssl/drivers.index drivers/index.txt >/dev/null
+            tools/kfstool "$disk" put /etc/ssl/drivers.index drivers/index.txt >/dev/null || return 1
+            # Keep the user's wallpaper on existing disks; install the default only if absent.
+            etc_entries=$(tools/kfstool "$disk" ls /etc) || return 1
+            if ! printf '%s\n' "$etc_entries" | awk '$NF=="wallpaper.kwp" {found=1} END {exit !found}'; then
+                python3 tools/put_spatial_wallpaper.py "$disk"
+            fi
         }
         publish_dir=$(mktemp -d --tmpdir="$OUT")
         trap 'rm -rf -- "$publish_dir"' EXIT

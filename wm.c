@@ -2,6 +2,7 @@
 #include "gfxui.h"
 #include "icons.h"
 #include "brainfx.h"
+#include "wallpaper.h"
 #include "theme.h"
 #include "input.h"
 
@@ -283,6 +284,8 @@ static uint32_t accent_of(const win_t* w) {
 
 /* --- фон --- */
 
+static int image_background;
+
 static void bg_render(void) {
     int W = scr->w, H = scr->h;
     bg = (uint32_t*)ops.alloc((uint64_t)W * H * 4);
@@ -295,6 +298,13 @@ static void bg_render(void) {
     if (hw > area_w * 40 / 100) { hw = area_w * 40 / 100; hh = hw * 10 / 13; }
     brainfx_build(brain_cx, brain_cy, hw, hh);
     brainfx_render(&bgs, brain_cx, brain_cy, hw, hh);
+}
+
+int wm_wallpaper_apply(const uint8_t* data, size_t len) {
+    if (!scr || !bg || wallpaper_render(&bgs, data, len) != 0) return -1;
+    image_background = 1;
+    damage(0, 0, scr->w, scr->h);
+    return 0;
 }
 
 /* --- создание и состояние окон --- */
@@ -353,6 +363,7 @@ void wm_init(surface_t* screen, const wm_ops_t* o) {
     __builtin_memset(notices, 0, sizeof notices); notice_count = 0;
     cx = scr->w / 2; cy = scr->h / 2;
     dmg_valid = 0;
+    image_background = 0;
     bg_render();
     damage(0, 0, scr->w, scr->h);
 }
@@ -670,7 +681,7 @@ static void notices_expire(uint32_t now_ms) {
 void wm_anim(uint32_t now_ms, unsigned activity) {
     anim_ms = now_ms;
     notices_expire(now_ms);
-    if (fs_top() >= 0) return;                        /* во весь экран фон не виден */
+    if (image_background || fs_top() >= 0) return;    /* статичные обои не производят повреждённых плиток */
     brainfx_anim(now_ms, fx_level, activity, anim_damage);
 }
 
@@ -1458,7 +1469,7 @@ static void compose_rect(int fs, int x0, int y0, int x1, int y1) {
             if (bg) gfx_blit(&clip, 0, 0, &bgs, x0, y0, rw, rh);
             else gfx_rect(&clip, 0, 0, rw, rh, TH_BG0);
             if (fs < 0) {
-                brainfx_draw(&clip, ox, oy, anim_ms);
+                if (!image_background) brainfx_draw(&clip, ox, oy, anim_ms);
                 if (home_open) draw_home(&clip, ox, oy);
             }
             start = 0;

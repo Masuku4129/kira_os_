@@ -10,6 +10,8 @@
 #include <string.h>
 #include <setjmp.h>
 #include <sys/stat.h>
+#include "vfs.h"
+#include "wallpaper.h"
 #include "display.h"
 #include "fb.h"
 #include "klog.h"
@@ -202,6 +204,25 @@ int explorer_write(const char* path, const void* data, unsigned len) {
     return 0;
 }
 uint32_t vfs_generation(void) { return 0; }
+int vfs_stat(const char* path, kfs_stat_t* st) {
+    const char* file = getenv("KIRA_HOST_WALLPAPER");
+    struct stat s;
+    if (!file || strcmp(path, "/etc/wallpaper.kwp") || stat(file, &s) || !S_ISREG(s.st_mode))
+        return KFS_ERR_NOENT;
+    st->size = (uint64_t)s.st_size;
+    st->type = KFS_FILE;
+    return KFS_OK;
+}
+int64_t vfs_read(const char* path, uint64_t off, void* buf, size_t len) {
+    const char* file = getenv("KIRA_HOST_WALLPAPER");
+    if (!file || strcmp(path, "/etc/wallpaper.kwp") || off != 0) return KFS_ERR_NOENT;
+    FILE* f = fopen(file, "rb");
+    if (!f) return KFS_ERR_IO;
+    int64_t n = (int64_t)fread(buf, 1, len, f);
+    if (ferror(f)) n = KFS_ERR_IO;
+    fclose(f);
+    return n;
+}
 void explorer_init(void) {
     static const struct { const char* path; int dir; uint32_t size; } S[] = {
         { "/bin", 1, 0 }, { "/data", 1, 0 }, { "/var", 1, 0 }, { "/readme.txt", 0, 412 }, { "/pic.png", 0, 3300 },
@@ -261,7 +282,8 @@ int main(int argc, char** argv) {
 
     if (display_init(0x10000) != 0) { printf("display_init failed\n"); return 1; }
     run(30);
-    CHECK(presents_rect > 10);
+    if (!getenv("KIRA_HOST_WALLPAPER")) CHECK(presents_rect > 10);
+    else CHECK(presents_rect + presents_full > 0);
     save_shot("terminal.ppm");
 
     /* левая панель: закреплённые по умолчанию (файла /var/dock нет) и «+» */
@@ -445,6 +467,23 @@ int main(int argc, char** argv) {
     { int x, y; wm_side_center(1, &x, &y); move_to(x, y, 0); }
     run(40);
     save_shot("home.ppm");
+    if (getenv("KIRA_HOST_WALLPAPER")) {
+        kfs_stat_t image;
+        if (vfs_stat("/etc/wallpaper.kwp", &image) == 0 && image.size <= WALLPAPER_MAX_BYTES) {
+            uint8_t* src = malloc((size_t)image.size);
+            uint32_t* ref = malloc((size_t)W * H * sizeof(*ref));
+            surface_t expected = { .px=ref, .w=W, .h=H, .pitch=W };
+            const int rendered = src && ref &&
+                vfs_read("/etc/wallpaper.kwp", 0, src, (size_t)image.size) == (int64_t)image.size &&
+                wallpaper_render(&expected, src, (size_t)image.size) == 0;
+            CHECK(rendered);
+            if (rendered) {
+                CHECK(px[(H - 90) * W + W - 30] == ref[(H - 90) * W + W - 30]);
+                CHECK(px[(H - 120) * W + W / 2] == ref[(H - 120) * W + W / 2]);
+            }
+            free(ref); free(src);
+        } else CHECK(0 && "wallpaper fixture unavailable");
+    }
     {   /* чистый рабочий стол: обзор скрыт; клик по системной зоне открывает его, второй - закрывает */
         int sx = W - 60, sy = 16;
         extern int wm_home_open(void);
