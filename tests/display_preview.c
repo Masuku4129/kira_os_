@@ -263,6 +263,14 @@ static void click(int x, int y) { move_to(x, y, 0); wm_mouse(0, 0, 1); wm_mouse(
 static void click_tab(int i) { int x, y; wm_tab_center(i, &x, &y); click(x, y); }
 static void click_side(int i) { int x, y; wm_side_center(i, &x, &y); click(x, y); }
 static void click_in(int id, int x, int y) { int ox, oy, s; wm_content_origin(id, &ox, &oy, &s); click(ox + x, oy + y); }
+static void click_scaled(int id, int x, int y) {
+    int ox, oy, unused, cw, ch;
+    wm_content_origin(id, &ox, &oy, &unused);
+    wm_content_size(id, &cw, &ch);
+    int zoom = (wm_zoom_percent(id) * 16 + 99) / 100;
+    int dw = (cw * zoom + 8) / 16, dh = (ch * zoom + 8) / 16;
+    click(ox + (x * dw + cw / 2) / cw, oy + (y * dh + ch / 2) / ch);
+}
 
 static char outdir[64] = "/tmp/kira_gfx";
 static void save_shot(const char* name) { char p[128]; snprintf(p, sizeof p, "%s/%s", outdir, name); save_ppm(p); }
@@ -489,28 +497,18 @@ int main(int argc, char** argv) {
     run(3);
     int w_set = wm_find("Settings");
     CHECK(w_set >= 0 && wm_top() == w_set);
-    click_in(w_set, 500 - 20, 12 + 15 + 10);                         /* «действует» уже выбран; щёлкнем «наблюдает» */
-    int ox, oy, s; wm_content_origin(w_set, &ox, &oy, &s);
-    for (int x = 200; x < 500 && req_mode < 0; x += 10) click(ox + x, oy + 12 + 15 + 10);
+    click_scaled(w_set, 500 - 20, 12 + 15 + 10);
+    for (int x = 200; x < 500 && req_mode < 0; x += 10) click_scaled(w_set, x, 12 + 15 + 10);
     CHECK(req_mode == 0 || req_mode == 1);
-    req_fx = -1; for (int x = 300; x < 500 && req_fx != 2; x += 6) click(ox + x, oy + 12 + 64 + 15 + 10);
+    req_fx = -1; for (int x = 300; x < 500 && req_fx != 2; x += 6) click_scaled(w_set, x, 12 + 64 + 15 + 10);
     CHECK(req_fx == 2);
-    req_tz = 99999; for (int x = 380; x < 500 && req_tz == 99999; x += 6) click(ox + x, oy + 12 + 128 + 15 + 10);
+    req_tz = 99999; for (int x = 380; x < 500 && req_tz == 99999; x += 6) click_scaled(w_set, x, 12 + 128 + 15 + 10);
     CHECK(req_tz == 120 || req_tz == 240);
     MV.mode = 1; MV.fx_user = MIND_FX_AUTO; MV.tz_min = 180; mver++;
     run(3);
-    /* Map content coordinates through fractional zoom for the compact dock layout. */
-    wm_content_origin(w_set, &ox, &oy, &s);
-    int zw = (wm_zoom_percent(w_set) * 16 + 99) / 100;
-    int dstw = (APP_SET_W * zw + 8) / 16, dsth = (APP_SET_H * zw + 8) / 16;
-    int row_y = 12 + 5 * 64 + 25;
-    click(ox + (475 * dstw + APP_SET_W / 2) / APP_SET_W,
-          oy + (row_y * dsth + APP_SET_H / 2) / APP_SET_H);
-    run(1);
+    click_scaled(w_set, 475, 12 + 5 * 64 + 25); run(1);
     CHECK(saved_boot_profile == 1);
-    click(ox + (370 * dstw + APP_SET_W / 2) / APP_SET_W,
-          oy + (row_y * dsth + APP_SET_H / 2) / APP_SET_H);
-    run(1);
+    click_scaled(w_set, 370, 12 + 5 * 64 + 25); run(1);
     CHECK(saved_boot_profile == 0);
     save_shot("settings.ppm");
 
