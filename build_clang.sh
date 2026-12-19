@@ -189,17 +189,20 @@ OBJ="$OBJ interrupts.o context.o ap_tramp.o uaccess_s.o"
 echo "[*] Линковка..."
 ld.lld -T $ARCH/linker.ld -nostdlib -z max-page-size=0x1000 $OBJ -o kira.bin
 
+INITRD=
+if [[ -n "${KIRA_INITRD:-}" ]]; then
+    [[ -s "$KIRA_INITRD" ]] || { echo "[!] KIRA_INITRD is missing or empty"; exit 1; }
+    INITRD="$KIRA_INITRD"
+elif [[ -s "$PWD/initrd.img" ]]; then
+    INITRD="$PWD/initrd.img"
+fi
+
 if command -v nasm >/dev/null 2>&1; then
     echo "[*] Собственный BIOS-загрузчик (без GRUB): kira-bios.img"
     nasm -f bin arch/x86_64/bios/stage1.asm -o bios-stage1.bin && nasm -f bin -w+all arch/x86_64/bios/stage2.asm -o bios-stage2.bin || { echo "[!] BIOS stage build failed"; exit 1; }
-    if [[ -n "${KIRA_INITRD:-}" ]]; then
-        [[ -s "$KIRA_INITRD" ]] || { echo "[!] KIRA_INITRD is missing or empty"; exit 1; }
-        python3 tools/mkbios.py bios-stage1.bin bios-stage2.bin kira.bin kira-bios.img "$KIRA_INITRD"
-    elif [[ -s "$PWD/initrd.img" ]]; then
-        python3 tools/mkbios.py bios-stage1.bin bios-stage2.bin kira.bin kira-bios.img "$PWD/initrd.img"
-    else
-        python3 tools/mkbios.py bios-stage1.bin bios-stage2.bin kira.bin kira-bios.img
-    fi
+    module=()
+    [[ -z "$INITRD" ]] || module+=("$INITRD")
+    python3 tools/mkbios.py bios-stage1.bin bios-stage2.bin kira.bin kira-bios.img "${module[@]}"
 fi
 
 UEFI_DIR=
@@ -234,9 +237,9 @@ rm -rf isodir kira.iso kira-grub.iso
 if command -v nasm >/dev/null 2>&1 && command -v xorriso >/dev/null 2>&1; then
     # Основной образ - с собственным загрузчиком (BIOS и, если собран, UEFI), без GRUB.
     if [ -n "$UEFI_DIR" ] && [ -s "$UEFI_DIR/EFI/BOOT/BOOTX64.EFI" ]; then
-        tools/mkiso_own.sh kira.bin kira.iso "$UEFI_DIR/EFI/BOOT/BOOTX64.EFI" "$UEFI_DIR/EFI/KIRA/KIRA.ELF" || { echo "[!] kira.iso (свой загрузчик) не собран"; exit 1; }
+        tools/mkiso_own.sh kira.bin kira.iso "$UEFI_DIR/EFI/BOOT/BOOTX64.EFI" "$UEFI_DIR/EFI/KIRA/KIRA.ELF" "$INITRD" || { echo "[!] kira.iso (свой загрузчик) не собран"; exit 1; }
     else
-        tools/mkiso_own.sh kira.bin kira.iso || { echo "[!] kira.iso (свой загрузчик) не собран"; exit 1; }
+        tools/mkiso_own.sh kira.bin kira.iso "" "" "$INITRD" || { echo "[!] kira.iso (свой загрузчик) не собран"; exit 1; }
     fi
     echo "[*] kira.iso: собственный загрузчик (без GRUB)."
     if command -v grub-mkrescue >/dev/null 2>&1; then    # запасной образ на GRUB - на случай, если свой загрузчик не заведётся на каком-то BIOS

@@ -276,6 +276,8 @@ jobs:
         run: readelf -h -l kira.bin
       - name: build native UEFI loader (PE32+)
         run: KIRA_INITRD="$PWD/ci-out/initrd.img" bash ./build_uefi.sh ci-out/uefi
+      - name: verify initrd in both boot entries of the ISO
+        run: bash tests/iso_initrd_test.sh kira.bin ci-out/uefi/EFI/BOOT/BOOTX64.EFI
       - name: GPT disk grows to fit a near-limit initrd
         run: |
           truncate -s 66060288 ci-out/large-initrd.img
