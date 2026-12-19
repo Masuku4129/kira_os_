@@ -31,7 +31,7 @@ int net_parse_ip(const char* s, uint32_t* ip) {
     return 0;
 }
 
-#ifdef KIRA_HOST_TEST
+#if defined(KIRA_HOST_TEST) && !defined(KIRA_HOST_TEST_NET_STACK)
 /* хост: стека нет (тест консоли видит команды, тест сети - чистые функции) */
 void netcmd_net(const char* a) { (void)a; }
 void netcmd_ping(const char* a) { (void)a; }
@@ -1255,7 +1255,8 @@ static int64_t udp_xmit(int s, const ipa_t* dst, uint16_t port, uint8_t* b, uint
         lip = ipa_v6(sa);
         uint16_t cs = net_csum6(lip.a, dst->a, 17, b, 8 + n); put16(b + 6, cs ? cs : 0xFFFF);   /* 0 - «нет суммы» в IPv6 нельзя */
     }
-    ipa_send(mac, &lip, dst, 17, b, 8 + n);
+    int sent = ipa_send(mac, &lip, dst, 17, b, 8 + n);
+    if (sent != 0) return sent < 0 ? sent : -1;                    /* ненулевой ответ драйвера не является длиной */
     return (int64_t)n;
 }
 

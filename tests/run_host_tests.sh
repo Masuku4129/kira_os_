@@ -448,6 +448,8 @@ $CC $FLAGS -fsanitize=address,undefined -o $T/sb16 tests/sb16_test.c sb16.c
 $T/sb16
 $CC $FLAGS -fsanitize=address,undefined -o $T/net tests/net_test.c net.c
 $T/net
+$CC $FLAGS -ffunction-sections -fdata-sections -fsanitize=address,undefined -Wl,--gc-sections -o $T/udp-xmit tests/udp_xmit_test.c ip6.c
+$T/udp-xmit
 echo "== IPv4/IPv6 fragment reassembly (all orders, overlaps, duplicates, oversize, TTL, memory limits) =="
 $CC $FLAGS -fsanitize=address,undefined -o $T/ipfrag tests/ipfrag_test.c ipfrag.c
 $T/ipfrag
