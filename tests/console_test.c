@@ -105,6 +105,16 @@ int vfs_flush(int n) {
     flush_calls++;
     return n == failed_usb ? KFS_ERR_IO : n == VFS_MAX - 1 ? KFS_OK : KFS_ERR_NOFS;
 }
+static unsigned timed_requests;
+static int timed_busy;
+static char timed_path[128], timed_budget[8];
+int prog_request_file_args(const char* n, const char* f, const char* a) {
+    CHECK(!strcmp(n, "wasm"));
+    snprintf(timed_path, sizeof timed_path, "%s", f);
+    snprintf(timed_budget, sizeof timed_budget, "%s", a);
+    ++timed_requests;
+    return timed_busy ? -1 : 0;
+}
 void prog_request_file(const char* n, const char* f) { (void)n; (void)f; }
 void life_print(void) {}
 void display_print_info(void) { emit("[FB] info\n"); }
@@ -347,6 +357,19 @@ int main(void) {
     reset(); feed("test mem\n");
     CHECK(has("[TEST] PMM bounded window: FAIL") && has("[TEST] PMM: FAIL"));
     puts("console: PMM bounded-window PASS/FAIL and page cleanup verified");
+    reset(); feed("wasm-timeout 00120 /wasm/app with spaces.wasm\n");
+    CHECK(timed_requests == 1 && !strcmp(timed_budget, "00120") &&
+          !strcmp(timed_path, "/wasm/app with spaces.wasm"));
+    reset(); feed("wasm-timeout 0 /wasm/app.wasm\n");
+    CHECK(timed_requests == 1 && has("usage: wasm-timeout"));
+    reset(); feed("wasm-timeout 60001 /wasm/app.wasm\n");
+    CHECK(timed_requests == 1 && has("usage: wasm-timeout"));
+    reset(); feed("wasm-timeout 200 not-absolute.wasm\n");
+    CHECK(timed_requests == 1 && has("usage: wasm-timeout"));
+    timed_busy = 1;
+    reset(); feed("wasm-timeout 300 /wasm/app.wasm\n");
+    CHECK(timed_requests == 2 && has("launch queue busy"));
+    timed_busy = 0;
     /* каждая команда и каждый псевдоним из help находятся в таблице и выполняются (опасные тесты, останавливающие систему, пропускаются) */
     {
         static char helptext[16384];

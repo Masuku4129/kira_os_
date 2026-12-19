@@ -20,7 +20,7 @@
 #define NAME_MAX (KFS_NAME_MAX + 1)
 
 static char pending[NAME_MAX];
-static char pending_file[128];
+static char pending_file[128], pending_args[128];
 static volatile int pending_set;
 static spinlock_t prog_lock = SPINLOCK_INIT;
 
@@ -60,7 +60,6 @@ static int prog_run_ex(const char* name, const char* grant, const char* args);
 int prog_run(const char* name) { return prog_run_ex(name, 0, 0); }
 int prog_run_args(const char* name, const char* args) { return prog_run_ex(name, 0, args && *args ? args : 0); }
 static int local_launch_signed(const char* path, const char* name, uint8_t* image, size_t size);
-static int prog_run_grant(const char* name, const char* grant) { return prog_run_ex(name, grant, 0); }
 
 static int prog_run_ex(const char* name, const char* grant, const char* args) {
     if (!kfs_mounted()) { uart_print("[PROG] нет файловой системы\n"); return -1; }
@@ -202,8 +201,9 @@ int prog_run_local_image(const char* file, uint8_t* image, size_t size) {
     return local_launch(path, name, image, size);
 }
 
-void prog_request_file(const char* name, const char* file) {
-    if (!name_ok(name)) return;
+int prog_request_file_args(const char* name, const char* file, const char* args) {
+    if (!name_ok(name)) return -1;
+    int queued = -1;
     uint64_t f = spin_lock_irqsave(&prog_lock);
     if (!pending_set) {
         unsigned i = 0;
@@ -212,24 +212,34 @@ void prog_request_file(const char* name, const char* file) {
         i = 0;
         if (file) for (; file[i] && i + 1 < sizeof pending_file; i++) pending_file[i] = file[i];
         pending_file[i] = 0;
-        pending_set = 1;
+        i = 0;
+        if (args) for (; args[i] && i + 1 < sizeof pending_args; i++) pending_args[i] = args[i];
+        if (!args || !args[i]) {
+            pending_args[i] = 0;
+            pending_set = 1;
+            queued = 0;
+        }
     }
     spin_unlock_irqrestore(&prog_lock, f);
+    return queued;
 }
+void prog_request_file(const char* name, const char* file) { (void)prog_request_file_args(name, file, 0); }
 void prog_request(const char* name) { prog_request_file(name, 0); }
 
 void prog_poll(void) {
     if (!pending_set) return;
-    char name[NAME_MAX], file[128];
+    char name[NAME_MAX], file[128], args[128];
     uint64_t f = spin_lock_irqsave(&prog_lock);
     unsigned i = 0;
     while (pending[i]) { name[i] = pending[i]; i++; }
     name[i] = 0;
     for (i = 0; pending_file[i]; i++) file[i] = pending_file[i];
     file[i] = 0;
+    for (i = 0; pending_args[i]; i++) args[i] = pending_args[i];
+    args[i] = 0;
     pending_set = 0;
     spin_unlock_irqrestore(&prog_lock, f);
-    (void)prog_run_grant(name, file[0] ? file : 0);
+    (void)prog_run_ex(name, file[0] ? file : 0, args[0] ? args : 0);
 }
 
 /* Список /bin: имена собираются в буфер из кучи (сколько программ - столько записей), затем проверяется каждая. */

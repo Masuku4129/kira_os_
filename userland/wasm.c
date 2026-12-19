@@ -13,6 +13,7 @@
 /* Передать код гостя ядру и сохранить обычный путь завершения процесса. */
 #define KIRA_ENTRY_USE_UMAIN_STATUS
 #include "kira.h"
+#include "../wasm_deadline.h"
 KIRA_ENTRY()
 
 /* ---------- вещественные: значения на стеке - биты (f32 - младшие 32) ---------- */
@@ -98,6 +99,31 @@ static void* alloc(u64 n) {
 static const char* trap_msg;
 static int trapped;
 static void trap(const char* m) { if (!trapped) { trapped = 1; trap_msg = m; } }
+
+static u64 deadline_ns, deadline_start_ns;
+static int deadline_hit;
+
+static int deadline_expired(u64 now) {
+    if (!deadline_ns || now - deadline_start_ns < deadline_ns || trapped) return 0;
+    deadline_hit = 1;
+    trap("execution deadline exceeded");
+    return 1;
+}
+
+static void deadline_sleep(u64 ticks) {
+    if (!deadline_ns || !ticks) { k_sleep(ticks); return; }
+    const u64 unit = 10000000ull; /* K_SLEEP's 10 ms units. */
+    if (ticks > 1000) ticks = 1000; /* Preserve K_SLEEP's existing per-call cap. */
+    const u64 now = k_clock_ns();
+    if (deadline_expired(now)) return;
+    const u64 remaining = deadline_ns - (now - deadline_start_ns);
+    const u64 until_deadline = (remaining + unit - 1) / unit;
+    if (ticks <= until_deadline) { k_sleep(ticks); return; }
+    /* Wake on the first timer boundary at/after the budget rather than
+       waiting for the whole guest request. Retry only an early wake. */
+    k_sleep(until_deadline);
+    while (!trapped && !deadline_expired(k_clock_ns())) k_sleep(1);
+}
 
 /* ---------- модуль ---------- */
 typedef struct { u8 np, nr; u8 p[32]; } ftype_t;
@@ -793,12 +819,13 @@ static u64* host_call(u32 id, const ftype_t* t, u64* s) {
     u64 a[4] = { 0, 0, 0, 0 };
     for (int i = t->np - 1; i >= 0; i--) { u64 v = *--s; if (i < 4) a[i] = v; }
     u64 r = 0, lim = (u64)mem_pages * 65536;
+    if (deadline_ns && deadline_expired(k_clock_ns())) return s;
     if (id == IMP_WRITE) {
         u32 p = (u32)a[0], n = (u32)a[1];
         if ((u64)p + n > lim) { trap("memory access out of bounds"); return s; }
         k_write((const char*)mem + p, n); r = n;
     }
-    else if (id == IMP_SLEEP) k_sleep(a[0]);
+    else if (id == IMP_SLEEP) deadline_sleep(a[0]);
     else if (id == IMP_TICKS) r = k_ticks();
     else if (id == IMP_EXIT) { exit_req = 1; exit_code = (int)a[0]; }
     else if (id == IMP_GFX_CREATE) { fbw = (u32)a[0]; fbh = (u32)a[1]; fb = (fbw && fbh && fbw <= 1024 && fbh <= 768) ? k_gfx_create(fbw, fbh) : 0; r = fb ? 0 : (u64)-1; }
@@ -821,6 +848,7 @@ static u64* host_call(u32 id, const ftype_t* t, u64* s) {
         r = (u64)(i64)got;
     }
     else if (id >= IMP_WASI_FIRST) r = wasi_call(id, a, lim);
+    if (deadline_ns && deadline_expired(k_clock_ns())) return s;
     if (id == IMP_W_PROC_EXIT && exit_req) return s;
     if (t->nr) *s++ = r;
     return s;
@@ -849,6 +877,7 @@ static int wasm_slice(void) {
     wasm_fuel -= SLICE_TICKS * 64u;
 #endif
     u64 now = k_clock_ns();
+    if (deadline_expired(now)) return 1;
     if (now - slice_t0 > SLICE_NS) { k_yield(); slice_t0 = k_clock_ns(); }
     return 0;
 }
@@ -1115,6 +1144,14 @@ oob:
 int umain(void) {
     char path[128];
     if (k_grant_name(path, sizeof path) <= 0) { say("wasm: usage: wasm /path/module.wasm (or double click in Files)\n"); return 1; }
+#ifdef __KIRA__
+    char budget[6];
+    const i64 length = k_args(budget, sizeof budget);
+    if (length < 0 || (length && !(deadline_ns = 1000000ull *
+            wasm_deadline_parse_ms(budget, (unsigned)length)))) {
+        say("wasm: invalid execution deadline\n"); return 1;
+    }
+#endif
     i64 sz = k_grant_size();
     if (sz <= 0 || sz > (8 << 20)) { say("wasm: module not readable or larger than 8 MB\n"); return 1; }
     u8* buf = (u8*)alloc((u64)sz);
@@ -1131,10 +1168,15 @@ int umain(void) {
         u64 t0 = k_clock_ns();
 #if defined(__x86_64__)
         int jit_ok = jit_build() == 0;
-        if (jit_ok) { say("wasm: x86-64 native code, "); say_u(jit_code_size); say(" bytes (JIT)\n"); jit_exec(entry); }
+        if (jit_ok) { say("wasm: x86-64 native code, "); say_u(jit_code_size); say(" bytes (JIT)\n");
+            if (deadline_ns) deadline_start_ns = k_clock_ns();
+            jit_exec(entry); }
         else
 #endif
-        { say("wasm: interpreter mode\n"); execute(entry); }
+        { say("wasm: interpreter mode\n");
+          if (deadline_ns) deadline_start_ns = k_clock_ns();
+          execute(entry); }
+        if (deadline_ns) (void)deadline_expired(k_clock_ns());
         u64 ms = (k_clock_ns() - t0) / 1000000;
         if (!trapped) {
             int code = exit_req ? exit_code : (t->nr ? (int)(u32)vs[sp - 1] : 0);
@@ -1143,5 +1185,8 @@ int umain(void) {
         }
     }
     say("wasm: stopped: "); say(trap_msg ? trap_msg : "?"); say("\n");
-    return 1;
+    if (deadline_hit) {
+        say("wasm: deadline elapsed ms="); say_u((k_clock_ns() - deadline_start_ns) / 1000000ull); say("\n");
+    }
+    return deadline_hit ? WASM_DEADLINE_TIMEOUT_CODE : 1;
 }

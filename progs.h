@@ -8,6 +8,8 @@
 
 int  prog_run(const char* name);        /* pid (>0) или отрицательный код: -1 нет файла/ошибка, -2 отказ иммунитета, -3 не принят как ELF */
 void prog_request(const char* name);
+/* Queue a launch with an exact grant file and internal runtime arguments; -1 if not queued. */
+int prog_request_file_args(const char* name, const char* file, const char* args);
 int  prog_run_args(const char* name, const char* args);   /* запуск с аргументами (run имя аргументы) */
 void prog_request_file(const char* name, const char* file);   /* программа с правом читать файл file */    /* из любого потока: запуск будет выполнен в prog_poll */
 int  prog_run_local(const char* file);  /* runlocal: /data/kcc/<файл> как local-<имя> без прав (явная команда пользователя) */
