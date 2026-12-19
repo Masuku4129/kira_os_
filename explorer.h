@@ -31,6 +31,9 @@ void     explorer_goto(int panel, const char* path);/* панель panel (-1 - 
 void     explorer_refresh(void);
 /* Записать файл (целиком, атомарно) рабочим потоком: 0 - принято в очередь. Данные копируются. */
 int      explorer_write(const char* path, const void* data, unsigned len);
+/* As above, with optional completion on the explorer thread (never under
+   the queue lock). A rejected enqueue does not trigger a callback. */
+int      explorer_write_async(const char* path, const void* data, unsigned len, void (*done)(int));
 uint32_t explorer_version(void);
 void     explorer_view(exp_view_t* out);
 

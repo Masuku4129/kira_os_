@@ -48,6 +48,15 @@ void fb_present(void) { presents_full++; }
 void fb_present_rect(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; presents_rect++; }
 void fb_frame_done(void) {}
 int virtio_gpu_probe(void) { return -1; }
+void fb_abandon_boot_framebuffer(void) {}
+int virtio_gpu_mode_available(void) { return 0; } /* fixed firmware framebuffer fixture */
+int virtio_gpu_set_mode(unsigned w, unsigned h, uint64_t* phys, void** pixels) {
+    (void)w; (void)h; (void)phys; (void)pixels; return -1;
+}
+int fb_mode_prepare(fb_mode_plan_t* plan, uint32_t w, uint32_t h) { (void)plan; (void)w; (void)h; return -1; }
+void fb_mode_swap(fb_mode_plan_t* plan, uint64_t phys, void* pixels) { (void)plan; (void)phys; (void)pixels; }
+void fb_mode_discard(fb_mode_plan_t* plan) { (void)plan; }
+
 int platform_fb_probe(void) { return -1; }
 
 uint64_t pmm_alloc_contiguous(uint32_t pages) { return (uint64_t)(uintptr_t)aligned_alloc(4096, (size_t)pages * 4096); }
@@ -78,6 +87,9 @@ void prog_request(const char* n) { snprintf(spawned, sizeof spawned, "%s", n); }
 void prog_request_file(const char* n, const char* f) { (void)f; snprintf(spawned, sizeof spawned, "%s", n); }
 static char con_cmd[64]; static int con_n;
 int console_request(const char* l) { snprintf(con_cmd, sizeof con_cmd, "%s", l); con_n++; return 0; }
+static int saved_boot_profile;
+int console_saved_boot_profile(void) { return saved_boot_profile; }
+int console_set_boot_profile(int console) { saved_boot_profile = console; return 0; }
 
 /* ---- часы: пятница, 30 октября 2026, 13:05 ---- */
 int rtc_now(int32_t tz, rtc_time_t* t) { (void)tz; *t = (rtc_time_t){ 2026, 10, 30, 13, 5, 0 }; return 0; }
@@ -204,6 +216,10 @@ int explorer_write(const char* path, const void* data, unsigned len) {
     memcpy(EV.dock_text, data, len); EV.dock_len = (int32_t)len;      /* как будто записалось на диск */
     return 0;
 }
+int explorer_write_async(const char* path, const void* data, unsigned len, void (*done)(int)) {
+    (void)path; (void)data; (void)len; (void)done;
+    return -1;   /* no worker in host preview */
+}
 uint32_t vfs_generation(void) { return 0; }
 int vfs_stat(const char* path, kfs_stat_t* st) {
     const char* file = getenv("KIRA_HOST_WALLPAPER");
@@ -252,6 +268,14 @@ static void click(int x, int y) { move_to(x, y, 0); wm_mouse(0, 0, 1); wm_mouse(
 static void click_tab(int i) { int x, y; wm_tab_center(i, &x, &y); click(x, y); }
 static void click_side(int i) { int x, y; wm_side_center(i, &x, &y); click(x, y); }
 static void click_in(int id, int x, int y) { int ox, oy, s; wm_content_origin(id, &ox, &oy, &s); click(ox + x, oy + y); }
+static void click_scaled(int id, int x, int y) {
+    int ox, oy, unused, cw, ch;
+    wm_content_origin(id, &ox, &oy, &unused);
+    wm_content_size(id, &cw, &ch);
+    int zoom = (wm_zoom_percent(id) * 16 + 99) / 100;
+    int dw = (cw * zoom + 8) / 16, dh = (ch * zoom + 8) / 16;
+    click(ox + (x * dw + cw / 2) / cw, oy + (y * dh + ch / 2) / ch);
+}
 
 static char outdir[64] = "/tmp/kira_gfx";
 static void save_shot(const char* name) { char p[128]; snprintf(p, sizeof p, "%s/%s", outdir, name); save_ppm(p); }
@@ -282,7 +306,7 @@ int main(int argc, char** argv) {
              "WARN: heap 81% (cube3d)\n"
              "кира> ai why\n");
 
-    if (display_init(0x10000) != 0) { printf("display_init failed\n"); return 1; }
+    if (display_init(0x10000, 0) != 0) { printf("display_init failed\n"); return 1; }
     run(30);
     if (!getenv("KIRA_HOST_WALLPAPER")) CHECK(presents_rect > 10);
     else CHECK(presents_rect + presents_full > 0);
@@ -478,16 +502,19 @@ int main(int argc, char** argv) {
     run(3);
     int w_set = wm_find("Settings");
     CHECK(w_set >= 0 && wm_top() == w_set);
-    click_in(w_set, 500 - 20, 12 + 15 + 10);                         /* «действует» уже выбран; щёлкнем «наблюдает» */
-    int ox, oy, s; wm_content_origin(w_set, &ox, &oy, &s);
-    for (int x = 200; x < 500 && req_mode < 0; x += 10) click(ox + x, oy + 12 + 15 + 10);
+    click_scaled(w_set, 500 - 20, 12 + 15 + 10);
+    for (int x = 200; x < 500 && req_mode < 0; x += 10) click_scaled(w_set, x, 12 + 15 + 10);
     CHECK(req_mode == 0 || req_mode == 1);
-    req_fx = -1; for (int x = 300; x < 500 && req_fx != 2; x += 6) click(ox + x, oy + 12 + 64 + 15 + 10);
+    req_fx = -1; for (int x = 300; x < 500 && req_fx != 2; x += 6) click_scaled(w_set, x, 12 + 64 + 15 + 10);
     CHECK(req_fx == 2);
-    req_tz = 99999; for (int x = 380; x < 500 && req_tz == 99999; x += 6) click(ox + x, oy + 12 + 128 + 15 + 10);
+    req_tz = 99999; for (int x = 380; x < 500 && req_tz == 99999; x += 6) click_scaled(w_set, x, 12 + 128 + 15 + 10);
     CHECK(req_tz == 120 || req_tz == 240);
     MV.mode = 1; MV.fx_user = MIND_FX_AUTO; MV.tz_min = 180; mver++;
     run(3);
+    click_scaled(w_set, 475, 12 + 5 * 64 + 25); run(1);
+    CHECK(saved_boot_profile == 1);
+    click_scaled(w_set, 370, 12 + 5 * 64 + 25); run(1);
+    CHECK(saved_boot_profile == 0);
     save_shot("settings.ppm");
 
     /* «Главная»: все окна убраны, виден живой мозг; подсказка у значка */

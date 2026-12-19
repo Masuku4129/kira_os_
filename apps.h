@@ -17,7 +17,7 @@
 #define APP_FILES_W 800
 #define APP_FILES_H 520
 #define APP_SET_W  520
-#define APP_SET_H  (474 + TH_BAR_H)
+#define APP_SET_H  (602 + TH_BAR_H)
 
 void app_mind_draw(surface_t* s, const mind_view_t* v, unsigned page);
 int  app_mind_hit(int x, int y);
@@ -35,11 +35,18 @@ const char* app_files_place(int index);   /* возвращает h->kind */
 
 /* Настройки. Коды элементов: 10+режим (0 наблюдает, 1 действует), 20+анимация (0..3, 4 - авто),
    30 - пояс минус, 31 - пояс плюс, 40+телеметрия (0/1), 50+уведомления Разума (0 выкл, 1 важные, 2 все). */
+enum {
+    APP_RES_MODE_REJECTED = -1, APP_RES_MODE_UNCHANGED = 0,
+    APP_RES_MODE_REVERTED = 2, APP_RES_MODE_SAVING,
+    APP_RES_MODE_SAVED, APP_RES_MODE_WRITE_UNCONFIRMED
+};
 typedef struct {
     int mode, fx_user, fx, tz_min, telemetry, experience, cores, rtc_local, notify;
     const char* irqc;     /* контроллер прерываний (platform_irq_name) */
     uint32_t ram_mb;
     int scr_w, scr_h;
+    int boot_console, boot_profile_status;
+    int live_modes, resolution_pending, resolution_status;
 } app_settings_t;
 void app_settings_draw(surface_t* s, const app_settings_t* st, int hover);
 int  app_settings_hit(int x, int y);

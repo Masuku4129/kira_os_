@@ -15,7 +15,7 @@
 #define QN 64
 enum { EV_KEY, EV_MOUSE, EV_PAGE, EV_GOTO };
 typedef struct { int type, a, b, c; char path[FM_PATH]; } ev_t;
-typedef struct { char path[64]; char data[256]; unsigned len; int used; } wreq_t;
+typedef struct { char path[64]; char data[256]; unsigned len; int used; void (*done)(int); } wreq_t;
 
 static spinlock_t lk = SPINLOCK_INIT;
 static thread_t* worker;
@@ -128,13 +128,16 @@ static void worker_main(void* arg) {
         for (int i = 0; i < 4; i++) { w[i] = wq[i]; wq[i].used = 0; }
         spin_unlock_irqrestore(&lk, f);
 
-        for (int i = 0; i < 4; i++)                                  /* записи файлов - по порядку прихода */
-            if (w[i].used && vfs_any()) {
-                int rc = vfs_write(w[i].path, w[i].data, w[i].len);
+        for (int i = 0; i < 4; i++) if (w[i].used) {                    /* записи файлов - по порядку прихода */
+            int rc = KFS_ERR_NOENT;
+            if (vfs_any()) {
+                rc = vfs_write(w[i].path, w[i].data, w[i].len);
                 if (rc == KFS_ERR_NOENT) { vfs_mkdir("/var"); rc = vfs_write(w[i].path, w[i].data, w[i].len); }
                 if (rc) { uart_print("[KIRA FILES] cannot write "); uart_print(w[i].path); uart_print("\n"); }
                 refresh = 1;
             }
+            if (w[i].done) w[i].done(rc);
+        }
         if (!dock_read) {                                            /* список быстрого доступа */
             dock_read = 1;
             W.dock_loaded = 1; W.dock_len = -1;
@@ -194,13 +197,17 @@ void explorer_page(int panel, int dir) { push(EV_PAGE, 0, panel, dir, 0); }
 void explorer_goto(int panel, const char* path) { push(EV_GOTO, 0, panel, 0, path); }
 
 int explorer_write(const char* path, const void* data, unsigned len) {
-    if (len > sizeof wq[0].data) return -1;
+    return explorer_write_async(path, data, len, 0);
+}
+
+int explorer_write_async(const char* path, const void* data, unsigned len, void (*done)(int)) {
+    if (len > sizeof wq[0].data || !worker) return -1;
     int rc = -1;
     uint64_t f = spin_lock_irqsave(&lk);
     for (int i = 0; i < 4; i++) if (!wq[i].used) {
         scpy(wq[i].path, path, sizeof wq[i].path);
         for (unsigned k = 0; k < len; k++) wq[i].data[k] = ((const char*)data)[k];
-        wq[i].len = len; wq[i].used = 1; rc = 0;
+        wq[i].len = len; wq[i].done = done; wq[i].used = 1; rc = 0;
         break;
     }
     kick();

@@ -41,7 +41,7 @@
 
 int platform_dma_noncoherent(void) __attribute__((weak));   /* ARM64: плата без согласованности кэша - пул без кэша, драйверам его не отдаём */
 
-enum { B_FREE = 0, B_RUN = 1, B_DEAD = 2 };
+enum { B_FREE = 0, B_RUN = 1, B_DEAD = 2, B_QUARANTINED = 3 };
 typedef struct { uint64_t va; uint32_t pages; } kmap_t;
 typedef struct { uint64_t pa; uint32_t pages; } kblk_t;
 
@@ -58,6 +58,7 @@ typedef struct {
     uint32_t denied;                 /* отказов по политике (в журнал - первый) */
     kmap_t map[KDRV_MAX_MMIO]; uint32_t nmap; uint64_t mmio_next;
     kblk_t dma[KDRV_MAX_DMA]; uint32_t ndma, dma_pages; uint64_t dma_next;
+    int dma_unconfirmed;  /* rollback did not prove that the provisional pages are unreachable */
     /* карта драйвера для сетевого стека */
     netdev_t nd; int nd_registered;
     spinlock_t nlk; volatile int net_alive;
@@ -350,7 +351,7 @@ static uint16_t quiesce(const pci_dev_t* d) {
 static void bind_reset(bind_t* b) {
     b->granted = b->version = b->pid = 0;
     b->irq_count = 0; b->irq_seen = 0; b->irq_on = 0; b->intx = 0; b->intx_masked = 0; b->waiting = 0; b->tx_pending = 0; b->denied = 0;
-    b->nmap = 0; b->mmio_next = MMIO_VA; b->ndma = 0; b->dma_pages = 0; b->dma_next = DMA_VA;
+    b->nmap = 0; b->mmio_next = MMIO_VA; b->ndma = 0; b->dma_pages = 0; b->dma_next = DMA_VA; b->dma_unconfirmed = 0;
     b->net_alive = 0; b->ctl = 0; b->net_pa = 0; b->net_pages = 0; b->tx_head = b->rx_tail = 0;
     b->net_tx = b->net_rx = b->net_bad = 0;
     b->floor_pending = 0; b->started_at = 0;
@@ -379,8 +380,9 @@ static int start(const char* name, const pci_dev_t* d, const char* args) {
        (VT-d: свой домен, устройство видит лишь страницы, выданные через sys_dma_alloc и кольца сети). */
     uint32_t policy_caps = granted;
     if ((granted & CAP_IRQ) && !find_cap(d, 0x05) && !find_cap(d, 0x11)) policy_caps &= ~(uint32_t)CAP_IRQ;   /* только INTx: устройство в память не пишет, изоляция для прерывания не нужна (bus mastering даёт лишь CAP_DMA) */
-    if (policy_caps & (CAP_DMA | CAP_IRQ)) (void)iommu_isolate_device(d);      /* свой домен VT-d без отображений; отказ - устройство остаётся неизолированным */
-    if (!kdrv_dma_policy_allow(policy_caps, iommu_device_isolated(d))) {
+    int isolate_rc = IOMMU_OK;
+    if (policy_caps & (CAP_DMA | CAP_IRQ)) isolate_rc = iommu_isolate_device(d);
+    if (isolate_rc != IOMMU_OK || !kdrv_dma_policy_allow(policy_caps, iommu_device_isolated(d))) {
         kfree(p.buf);
         uart_print("[KIRA DRV] "); uart_print(name);
         uart_print(": DMA/MSI запрещены — изоляция IOMMU для устройства не настроена; драйвер НЕ запущен\n");
@@ -435,7 +437,8 @@ static int start(const char* name, const pci_dev_t* d, const char* args) {
     char vid[10] = { hx[d->vendor >> 12], hx[(d->vendor >> 8) & 15], hx[(d->vendor >> 4) & 15], hx[d->vendor & 15], ':',
                      hx[d->device >> 12], hx[(d->device >> 8) & 15], hx[(d->device >> 4) & 15], hx[d->device & 15], 0 };
     char pidtxt[12]; { unsigned v = (unsigned)pid, l = 0; char t[12]; do { t[l++] = (char)('0' + v % 10); v /= 10; } while (v);
-                       for (unsigned i = 0; i < l; i++) pidtxt[i] = t[l - 1 - i]; pidtxt[l] = 0; }
+                       for (unsigned i = 0; i < l; i++) { pidtxt[i] = t[l - 1 - i]; }
+                       pidtxt[l] = 0; }
     LN_ADD("[KIRA DRV] "); LN_ADD(name); LN_ADD(": устройство "); LN_ADD(bdf); LN_ADD(" "); LN_ADD(vid);
     LN_ADD(" -> драйвер запущен как "); LN_ADD(pname); LN_ADD(" (pid "); LN_ADD(pidtxt); LN_ADD("), SHA-256 сверен, права:");
     for (uint32_t bit = 1; bit; bit <<= 1) if ((granted & bit) && (bit & CAP_DRIVER_)) { LN_ADD(" "); LN_ADD(caps_bit_name(bit)); }
@@ -514,13 +517,24 @@ void kdrv_proc_gone(uint32_t slot, uint32_t pid) {
     uart_print("[KIRA DRV] drv-"); uart_print(b->name); uart_print(" (pid "); uart_print_dec(pid); uart_print(") завершён: устройство ");
     print_bdf(b->dev); uart_print(" остановлено (команда PCI "); uart_print_hex(cmd); uart_print(", MSI выключено), DMA ");
     uart_print_dec(b->dma_pages); uart_print(" стр. в "); uart_print_dec(b->ndma); uart_print(" блок(ах) и кольца ");
-    uart_print_dec(b->net_pages); uart_print(" стр. вернутся через 100 мс\n");
+    uart_print_dec(b->net_pages); uart_print(" стр.: проверка перед возвратом через 100 мс\n");
 }
 
 static void release(bind_t* b) {
     intx_detach(b);
     uint32_t got = 0, want = b->dma_pages + b->net_pages;
-    iommu_unmap_all(b->dev);                       /* сначала закрыть доступ устройства, потом отдавать страницы */
+    /* Only tracked DMA blocks were mapped in the device domain. The software
+       network rings are not device mappings. If revocation cannot be proved,
+       keep both classes reserved and do not rebind the device. */
+    if (b->dma_unconfirmed || (b->ndma && iommu_unmap_all(b->dev) != IOMMU_OK)) {
+        uint64_t f = spin_lock_irqsave(&klock);
+        b->state = B_QUARANTINED;
+        spin_unlock_irqrestore(&klock, f);
+        __atomic_sub_fetch(&ndead, 1, __ATOMIC_ACQ_REL);
+        uart_print("[KIRA DRV] "); uart_print(b->name);
+        uart_print(": DMA revocation not confirmed; buffers reserved and device quarantined until reboot.\n");
+        return;
+    }
     for (uint32_t i = 0; i < b->ndma; i++) if (pmm_free_contiguous(b->dma[i].pa, b->dma[i].pages) == 0) got += b->dma[i].pages;
     if (b->net_pages && pmm_free_contiguous(b->net_pa, b->net_pages) == 0) got += b->net_pages;
     uart_print("[KIRA DRV] "); uart_print(b->name); uart_print(": возвращено памяти DMA и колец "); uart_print_dec(got); uart_print(" из ");
@@ -799,13 +813,28 @@ static int64_t sys_io(bind_t* b, uint64_t a1, uint64_t off, uint64_t val) {
     return 0;
 }
 
+/* Called with proc_space_lock held and a free slot already budgeted. */
+static void hold_dma(bind_t* b, uint64_t pa, uint32_t pages) {
+    b->dma[b->ndma].pa = pa; b->dma[b->ndma].pages = pages; b->ndma++; b->dma_pages += pages;
+}
+
+static int64_t dma_rollback(bind_t* b, uint64_t pa, uint32_t pages, int unmap_rc, int64_t original) {
+    if (unmap_rc == IOMMU_OK) { pmm_free_contiguous(pa, pages); return original; }
+    hold_dma(b, pa, pages);
+    b->dma_unconfirmed = 1;
+    uart_print("[KIRA DRV] DMA allocation rollback unconfirmed; provisional buffers retained.\n");
+    return KE_TIMEOUT;
+}
+
 static int64_t sys_dma_alloc(bind_t* b, uint64_t bytes, uint64_t bits, uint64_t out) {
     if (!bytes || bytes > KDRV_MAX_DMA_BYTES || (bits && (bits < 20 || bits > 63))) return KE_ARG;
+    if (!iommu_device_isolated(b->dev)) return KE_PERM;
     uint32_t pages = (uint32_t)((bytes + 4095) / 4096);
     proc_space_lock();
     int64_t rc = 0;
     uint64_t pa = 0;
-    if (b->ndma >= KDRV_MAX_DMA || ((uint64_t)b->dma_pages + pages) * 4096 > KDRV_MAX_DMA_TOTAL) rc = KE_LIMIT;
+    if (b->dma_unconfirmed) rc = KE_PERM;
+    else if (b->ndma >= KDRV_MAX_DMA || ((uint64_t)b->dma_pages + pages) * 4096 > KDRV_MAX_DMA_TOTAL) rc = KE_LIMIT;
     else if (!(pa = bits ? pmm_alloc_contiguous_below(pages, 1ull << bits) : pmm_alloc_contiguous(pages))) rc = KE_NOMEM;
     if (!rc) {
         uint64_t t;
@@ -818,21 +847,21 @@ static int64_t sys_dma_alloc(bind_t* b, uint64_t bytes, uint64_t bits, uint64_t 
         for (uint64_t i = 0; i < (uint64_t)pages * 4096; i++) z[i] = 0;                 /* чужих данных драйвер не получит */
         uint64_t va = b->dma_next;
         /* Устройство в своём домене VT-d видит только то, что выдано здесь: адрес устройства равен физическому. */
-        int iommu = iommu_device_isolated(b->dev);
-        if (iommu && iommu_map(b->dev, pa, pa, (uint64_t)pages * 4096, IOMMU_R | IOMMU_W) != 0) { pmm_free_contiguous(pa, pages); rc = KE_NOMEM; }
+        uint64_t len = (uint64_t)pages * 4096;
+        int map_rc = iommu_map(b->dev, pa, pa, len, IOMMU_R | IOMMU_W);
+        if (map_rc == IOMMU_E_UNCONFIRMED) rc = dma_rollback(b, pa, pages, map_rc, KE_NOMEM);
+        else if (map_rc != IOMMU_OK) { pmm_free_contiguous(pa, pages); rc = KE_NOMEM; }
         else if (proc_map_phys(va, pa, pages, VMM_WRITE | VMM_NOEXEC) != 0) {
-            if (iommu) iommu_unmap(b->dev, pa, (uint64_t)pages * 4096);
-            pmm_free_contiguous(pa, pages); rc = KE_NOMEM;
+            rc = dma_rollback(b, pa, pages, iommu_unmap(b->dev, pa, len), KE_NOMEM);
         }
         else {
             kdrv_dma_t r = { va, pa, (uint64_t)pages * 4096 };
             if (copy_to_user(out, &r, sizeof r) != 0) {
                 proc_unmap_pages(va, pages);
-                if (iommu) iommu_unmap(b->dev, pa, (uint64_t)pages * 4096);
-                pmm_free_contiguous(pa, pages); rc = KE_ARG;
+                rc = dma_rollback(b, pa, pages, iommu_unmap(b->dev, pa, len), KE_ARG);
             }
             else {
-                b->dma[b->ndma].pa = pa; b->dma[b->ndma].pages = pages; b->ndma++; b->dma_pages += pages;
+                hold_dma(b, pa, pages);
                 b->dma_next += ((uint64_t)pages + 1) * 4096;
             }
         }
@@ -970,7 +999,11 @@ static void show(void) {
         used++;
         uart_print("  устройство "); print_bdf(b->dev); uart_print(" "); print_id(b->dev); uart_print(": ");
         if (b->state == B_FREE) { uart_print(b->name[0] ? "драйвер " : "свободно"); uart_print(b->name); if (b->name[0]) uart_print(" не работает"); }
-        else { uart_print(b->state == B_RUN ? "drv-" : "освобождается, было drv-"); uart_print(b->name); uart_print(" pid "); uart_print_dec(b->pid); }
+        else {
+            uart_print(b->state == B_RUN ? "drv-" :
+                       b->state == B_QUARANTINED ? "DMA удержана, было drv-" : "освобождается, было drv-");
+            uart_print(b->name); uart_print(" pid "); uart_print_dec(b->pid);
+        }
         uart_print(", DMA "); uart_print_dec(b->dma_pages); uart_print(" стр., отображений "); uart_print_dec(b->nmap);
         uart_print(", прерываний "); uart_print_dec(b->irq_count);
         if (b->nd_registered) { uart_print(", карта: передано "); uart_print_dec(b->net_tx); uart_print(", принято "); uart_print_dec(b->net_rx); uart_print(", битых "); uart_print_dec(b->net_bad); }

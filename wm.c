@@ -127,6 +127,16 @@ static void geom(const win_t* w, int* ox, int* oy, int* dw, int* dh) {
     if (w->full) {
         int s = w->resizable ? 1 : fs_scale(w);
         *dw = w->content.w * s; *dh = w->content.h * s;
+        if (*dw > scr->w || *dh > scr->h) {
+            /* Preserve the owner's surface when a new mode is smaller than it. */
+            if ((int64_t)*dw * scr->h > (int64_t)*dh * scr->w) {
+                *dh = (int)((int64_t)*dh * scr->w / *dw); *dw = scr->w;
+            } else {
+                *dw = (int)((int64_t)*dw * scr->h / *dh); *dh = scr->h;
+            }
+            if (*dw < 1) *dw = 1;
+            if (*dh < 1) *dh = 1;
+        }
         *ox = (scr->w - *dw) / 2; *oy = (scr->h - *dh) / 2;
     } else {
         *dw = disp_w(w); *dh = disp_h(w); *ox = w->x + WM_PAD; *oy = w->y + WM_HEAD;
@@ -338,10 +348,8 @@ static uint32_t accent_of(const win_t* w) {
 /* --- фон --- */
 
 static void bg_render(void) {
-    int W = scr->w, H = scr->h;
-    bg = (uint32_t*)ops.alloc((uint64_t)W * H * 4);
     if (!bg) return;
-    bgs.px = bg; bgs.w = W; bgs.h = H; bgs.pitch = W;
+    int W = bgs.w, H = bgs.h;
     int area_x = WM_SIDE_W, area_w = W - WM_SIDE_W;
     brain_cx = area_x + area_w / 2;
     brain_cy = WM_TOP_H + (H - WM_TOP_H) / 2;
@@ -416,8 +424,20 @@ void wm_init(surface_t* screen, const wm_ops_t* o) {
     cx = scr->w / 2; cy = scr->h / 2;
     dmg_valid = 0;
     image_background = 0;
+    bg = (uint32_t*)ops.alloc((uint64_t)scr->w * scr->h * 4);
+    bgs = (surface_t){ bg, scr->w, scr->h, scr->w };
+    __builtin_memset(tdirty, 0, sizeof tdirty);
     bg_render();
     damage(0, 0, scr->w, scr->h);
+}
+
+
+void wm_abort_boot(void) {
+    for (int i = 0; i < WM_MAX_WIN; i++) if (win[i].used) wm_destroy(i);
+    if (bg && ops.release) ops.release(bg, (uint64_t)bgs.w * bgs.h * 4);
+    bg = 0;
+    bgs = (surface_t){ 0 };
+    scr = 0;
 }
 
 static int fit_zoom16(int cw, int ch) {
@@ -448,6 +468,89 @@ static void auto_place(win_t* w) {
     if (y + oh > workspace_bottom() - 4) y = workspace_bottom() - 4 - oh;
     if (y < ay) y = ay;
     w->x = x; w->y = y;
+}
+
+
+/* WM owns only the background here; the display backend owns the screen and
+   the window owners keep their surfaces. A prepared background may be swapped
+   out again so confirming a preview never affects its rollback resources. */
+int wm_screen_prepare(wm_screen_plan_t* plan, int w, int h) {
+    if (!plan || plan->background || plan->w || plan->h || !scr ||
+        !ops.alloc || !ops.release || w < 320 || h < 200 || w > 4096 || h > 4096)
+        return -1;
+    uint32_t* p = (uint32_t*)ops.alloc((uint64_t)w * h * 4);
+    if (!p) return -1;
+    *plan = (wm_screen_plan_t){ p, w, h, image_background };
+    if (image_background && bg) {
+        /* Preserve the current image even if the original KWP is unavailable.
+           The caller can replace this fallback with the original before commit. */
+        int iw = bgs.w, ih = bgs.h;
+        int cw = iw, ch = ih;
+        if ((int64_t)w * ih > (int64_t)h * iw) ch = iw * h / w;
+        else cw = ih * w / h;
+        const int ox = (iw - cw) / 2, oy = (ih - ch) / 2;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                p[(uint64_t)y * w + x] = bg[(uint64_t)(oy + y * ch / h) * iw + ox + x * cw / w];
+    } else plan->wallpaper = 0;
+    return 0;
+}
+
+int wm_screen_prepare_wallpaper(wm_screen_plan_t* plan, const uint8_t* data, size_t len) {
+    if (!plan || !plan->background) return -1;
+    surface_t b = { plan->background, plan->w, plan->h, plan->w };
+    if (wallpaper_render(&b, data, len) != 0) return -1;
+    plan->wallpaper = 1;
+    return 0;
+}
+
+void wm_screen_cancel(wm_screen_plan_t* plan) {
+    if (!plan) return;
+    if (plan->background) ops.release(plan->background, (uint64_t)plan->w * plan->h * 4);
+    *plan = (wm_screen_plan_t){ 0 };
+}
+
+static void screen_fit_window(win_t* w) {
+    const int left = scr->w >= 800 ? WM_SIDE_W + 8 : 8;
+    const int top = WM_TOP_H + 4;
+    const int right = scr->w - 8, bottom = workspace_bottom() - 4;
+    if (w->zoomable && (outer_w(w) > right - left || outer_h(w) > bottom - top)) {
+        const int z = fit_zoom16(w->content.w, w->content.h);
+        if (w->zoom16 > z) w->zoom16 = z;
+    }
+    int x_max = right - outer_w(w), y_max = bottom - outer_h(w);
+    /* If the content is still larger than the workspace, keep the controls
+       onscreen rather than silently truncating the owner's logical surface. */
+    if (x_max < left) x_max = left;
+    if (y_max < top) y_max = top;
+    if (w->x < left) w->x = left;
+    if (w->x > x_max) w->x = x_max;
+    if (w->y < top) w->y = top;
+    if (w->y > y_max) w->y = y_max;
+}
+
+void wm_screen_commit(wm_screen_plan_t* plan, surface_t* screen) {
+    if (!plan || plan->w < 1 || plan->h < 1 || !screen || !screen->px ||
+        screen->w != plan->w || screen->h != plan->h || screen->pitch < screen->w) return;
+    const wm_screen_plan_t previous = { bg, bgs.w, bgs.h, image_background };
+    scr = screen;
+    bg = plan->background;
+    bgs = (surface_t){ bg, plan->w, plan->h, plan->w };
+    image_background = plan->wallpaper;
+    *plan = previous;
+    if (!image_background) bg_render();  /* pure render, no allocation */
+    side_layout();
+    for (int i = 0; i < WM_MAX_WIN; i++) if (win[i].used) screen_fit_window(&win[i]);
+    if (cx >= scr->w) cx = scr->w - 1;
+    if (cy >= scr->h) cy = scr->h - 1;
+    /* Stop WM drag/resize; retain app capture and button state until the real
+       button release so apps do not see a stuck button or a synthetic click. */
+    dragging = resizing = -1;
+    side_hover = tab_hover = light_hover = -1;
+    last_fs = -1; last_pill = 0;
+    dmg_valid = 0;
+    __builtin_memset(tdirty, 0, sizeof tdirty);
+    damage(0, 0, scr->w, scr->h);
 }
 
 static int create_in(const char* title, int x, int y, int cw, int ch, int flags, int user, uint32_t* mem, int capw, int caph) {

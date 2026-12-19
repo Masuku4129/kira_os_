@@ -140,9 +140,9 @@ static int reset(virtio_dev_t* v) {
     return -1;
 }
 
-void virtio_fail(virtio_dev_t* v) {
+int virtio_fail(virtio_dev_t* v) {
     status_set(v, status_get(v) | VIRTIO_ST_FAILED);
-    (void)reset(v);
+    return reset(v);
 }
 
 int virtio_begin(virtio_dev_t* v, uint64_t want) {
@@ -272,11 +272,11 @@ int virtio_iommu_check(virtio_dev_t* v) {
     (void)v;
     return 0;
 #else
-    if (virtio_begin(v, VIRTIO_F_ACCESS_PLATFORM) != 0) return 0;
-    if (!(v->features & VIRTIO_F_ACCESS_PLATFORM)) { virtio_fail(v); return -1; }
+    if (virtio_begin(v, VIRTIO_F_ACCESS_PLATFORM) != 0) return virtio_fail(v) ? -2 : 0;
+    if (!(v->features & VIRTIO_F_ACCESS_PLATFORM)) return virtio_fail(v) ? -2 : -1;
     uint32_t before = iommu_fault_count(v->pci);
     virtq_t q;
-    if (queue_setup(v, &q, 0, 16, 0) != 0) { virtio_fail(v); return 0; }
+    if (queue_setup(v, &q, 0, 16, 0) != 0) return virtio_fail(v) ? -2 : 0;
     virtio_driver_ok(v);
     virtq_post(&q, 0, q.mem_phys, 16, 1);
     virtq_kick(&q);
@@ -286,7 +286,7 @@ int virtio_iommu_check(virtio_dev_t* v) {
         seen = iommu_fault_count(v->pci) > before;
         if (!seen) CPU_RELAX();
     }
-    virtio_fail(v);                                              /* сброс: устройство больше не обращается к памяти */
+    if (virtio_fail(v) != 0) return -2;   /* no ACK: keep queue pages reserved */
     pmm_free_contiguous(q.mem_phys, (q.used_off + 6 + 8 * (uint32_t)q.size + 4095) / 4096);
     return seen;
 #endif

@@ -85,6 +85,19 @@ void audiocmd_record(const char* a) { (void)a; }
 void audiocmd_sound(const char* a) { (void)a; }
 void audiocmd_beep(const char* a) { (void)a; }
 int blk_flush_all(void) { block_flush_calls++; return failed_block; }
+int display_request_mode(int action) { (void)action; return -1; }
+static char stored_boot_mode;
+static int boot_write_error;
+int64_t vfs_read(const char* path, uint64_t off, void* buf, size_t len) {
+    if (strcmp(path, "/var/boot-profile") || off || len < 1 || !stored_boot_mode) return -1;
+    *(char*)buf = stored_boot_mode;
+    return 1;
+}
+int vfs_write(const char* path, const void* data, size_t len) {
+    if (boot_write_error || strcmp(path, "/var/boot-profile") || len != 1) return -1;
+    stored_boot_mode = *(const char*)data;
+    return 0;
+}
 int vfs_flush(int n) {
     CHECK(n >= 0 && n < VFS_MAX);
     visited_volumes |= UINT64_C(1) << n;
@@ -283,6 +296,13 @@ int main(void) {
     reset(); failed_block = 0; feed("poweroff\n"); feed("reboot\n");
     CHECK(poweroff_calls == 1 && reboot_calls == 1 && block_flush_calls == 4 && flush_calls == 4 * VFS_MAX);
     CHECK(!has("отменено"));
+    reset(); feed("bootmode\n"); CHECK(has("saved desktop") && !console_boot_requested(0, 0));
+    reset(); feed("bootmode console\n"); CHECK(has("console saved") && console_boot_requested(0, 0));
+    reset(); feed("bootmode desktop extra\n"); CHECK(has("use console or desktop") && console_boot_requested(0, 0));
+    reset(); boot_write_error = 1; feed("bootmode desktop\n");
+    CHECK(has("failed to save profile") && console_boot_requested(0, 0));
+    reset(); boot_write_error = 0; feed("bootmode desktop\n");
+    CHECK(has("desktop saved") && !console_boot_requested(0, 0));
     /* каждая команда и каждый псевдоним из help находятся в таблице и выполняются (опасные тесты, останавливающие систему, пропускаются) */
     {
         static char helptext[16384];

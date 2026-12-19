@@ -51,6 +51,23 @@ typedef struct {
 } wm_ops_t;
 
 void wm_init(surface_t* screen, const wm_ops_t* ops);
+/* Boot only: release surfaces before trying another display backend. */
+void wm_abort_boot(void);
+
+/* Only the display thread, between frames. Start with a zeroed plan.
+   Prepare allocates WM background storage; optionally decode the original KWP
+   into it. Commit requires a valid matching screen and swaps the plan with the
+   previous background/geometry (even if both screen pointers are identical).
+   Keep that plan for allocation-free rollback, or cancel to release it.
+   No window surface ownership or content changes during a swap. */
+typedef struct {
+    uint32_t* background;
+    int w, h, wallpaper;
+} wm_screen_plan_t;
+int wm_screen_prepare(wm_screen_plan_t* plan, int w, int h);
+int wm_screen_prepare_wallpaper(wm_screen_plan_t* plan, const uint8_t* data, size_t len);
+void wm_screen_commit(wm_screen_plan_t* plan, surface_t* screen);
+void wm_screen_cancel(wm_screen_plan_t* plan);
 int  wm_wallpaper_apply(const uint8_t* data, size_t len);   /* after wm_init, before starting the display thread */
 int  wm_create(const char* title, int x, int y, int content_w, int content_h, int flags); /* id или -1 */
 /* Как wm_create, но память под содержимое выделяется на cap_w x cap_h: размер можно менять до этого предела. */

@@ -4,6 +4,11 @@
 #include <stdint.h>
 
 void console_init(void);
+/* After mounting the root filesystem: BootInfo options override the saved profile. */
+int console_boot_requested(const void* bootinfo, uint32_t available);
+int console_saved_boot_profile(void);   /* 0 desktop, 1 console */
+int console_set_boot_profile(int console);
+
 void console_poll(void);               // обработать накопившийся ввод с UART (COM1)
 void console_note_event(void);         // зарегистрировать внешнее событие (клавиатура и т.п.)
 uint32_t console_take_events(void);

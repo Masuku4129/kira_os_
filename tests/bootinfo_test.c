@@ -23,6 +23,23 @@ int main(void) {
     CHECK(kbi_validate(b,sizeof b)==0);
     CHECK(kbi_mmap(b)==m);
 
+    CHECK(!kbi_cmdline_has(b, sizeof b, "kira.boot=console"));
+    {
+        const char options[] = "notkira.boot=console kira.boot=consolex\tkira.boot=desktop";
+        h->flags |= KBI_F_CMDLINE;
+        h->cmdline_off = h->total_size;
+        h->cmdline_len = sizeof options;
+        h->total_size += sizeof options;
+        memcpy(b + h->cmdline_off, options, sizeof options);
+        CHECK(!kbi_cmdline_has(b, sizeof b, "kira.boot=console"));
+        CHECK(kbi_cmdline_has(b, sizeof b, "kira.boot=desktop"));
+        CHECK(!kbi_cmdline_has(b, h->total_size - 1, "kira.boot=desktop"));
+        memcpy(b + h->cmdline_off, "kira.boot=console", sizeof "kira.boot=console");
+        CHECK(kbi_cmdline_has(b, sizeof b, "kira.boot=console"));
+        CHECK(!kbi_cmdline_has(b, sizeof b, "kira.boot=desktop"));
+        init(b,&h,&m);
+    }
+
     h->total_size=sizeof(*h)+sizeof(*m)-1;
     CHECK(kbi_validate(b,sizeof b)==-5);
     h->total_size=sizeof(*h)+sizeof(*m);

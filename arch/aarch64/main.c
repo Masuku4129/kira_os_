@@ -9,6 +9,8 @@
 #include "../../fdt.h"
 #include "bootinfo.h"
 #include "fb_arm.h"
+#include "fb.h"
+#include "fbcon.h"
 #include "timer.h"
 #include "cpu.h"
 #include "fpu.h"
@@ -1205,6 +1207,29 @@ enumerate_only:
     }
 }
 
+/* Inventory only. Keep the IOMMU policy fail-closed until domains and
+   acknowledgements are wired to KDRV. No SMMU register is touched here. */
+static void arm_smmu_inventory(const void* fdt) {
+    if (!fdt) return;
+    int pci = fdt_find_compatible(fdt, -1, "pci-host-ecam-generic");
+    if (pci < 0 || !fdt_prop(fdt, pci, "iommu-map", 0)) return;
+    unsigned routes = 0;
+    for (int i = 0; i < pci_count(); i++) {
+        const pci_dev_t* d = pci_get(i);
+        uint16_t rid = (uint16_t)(((uint16_t)d->bus << 8) | ((uint16_t)d->dev << 3) | d->fn);
+        int target;
+        uint32_t sid;
+        int rc = fdt_pci_smmuv3_route(fdt, pci, rid, &target, &sid);
+        if (rc < 0) {
+            kprintf("[KIRA SMMU] PCI stream routes unsupported or ambiguous; inventory discarded.\n");
+            return;
+        }
+        if (rc == 0) routes++;
+    }
+    kprintf("[KIRA SMMU] %u PCI function(s) have explicit stream routes; discovery only, no DMA authorization.\n",
+            (uint64_t)routes);
+}
+
 /* ---------------- вход ---------------- */
 static const void* find_fdt(uint64_t x0) {
     if (!x0 || (x0 & 7)) return 0;
@@ -1424,6 +1449,7 @@ void arm_main(uint64_t dtb, uint64_t entry_el) {
     kprintf("[KIRA ARM64] cores with a working timer interrupt: %u of %u (idle cores then switch their tick off)\n", (uint64_t)ticking, (uint64_t)started);
     clock_init(cnt_freq / 1000);
     arm_pci_init(fdt);
+    arm_smmu_inventory(fdt);
     rng_init();              /* генератор случайных чисел: RNDR, virtio-rng, времена прерываний */
     immune_init();
     watchdog_init();
@@ -1437,7 +1463,22 @@ void arm_main(uint64_t dtb, uint64_t entry_el) {
     rtc_pl031(fdt);
 
     input_init();
-    if (display_init(0) != 0) kprintf("[KIRA DISPLAY] No screen (no virtio-gpu, ramfb or simple-framebuffer): serial console only.\n");
+    int local_console = 0;
+    if (console_boot_requested(bootinfo, bootinfo_size)) {
+        kprintf("[KIRA DISPLAY] Console boot requested; graphical shell not started.\n");
+        if (platform_fb_probe() == 0) {
+            /* The ARM framebuffer compositor copies aligned 64-bit pixel pairs. */
+            const fb_info_t* info = fb_get_info();
+            if (!(info->width & 1u) && !(info->pitch_bytes & 7u) && !(info->phys & 7u)) {
+                fbcon_init(fb_surface());
+                fb_present();
+                local_console = 1;
+            }
+        }
+        kprintf(local_console ? "[KIRA DISPLAY] Local framebuffer console online.\n" :
+                               "[KIRA DISPLAY] Console boot: serial only (no usable platform framebuffer).\n");
+    } else if (display_init(0, kbi_cmdline_has(bootinfo, bootinfo_size, "kira.screen=default")) != 0)
+        kprintf("[KIRA DISPLAY] No usable screen: serial console only.\n");
     virtio_input_init();
     usb_init();              /* USB: xHCI (клавиатура, мышь, планшет, хабы, флешки) - тот же стек, что у x86-64 */
     if (e1000_probe() != 0) virtio_net_probe();   /* сетевая карта: Intel e1000 или virtio-net */
@@ -1448,6 +1489,13 @@ void arm_main(uint64_t dtb, uint64_t entry_el) {
     console_init();                                              /* общая консоль: те же команды, что у x86-64 */
     for (;;) {                                                   /* поток core: консоль и секундные дела */
         console_poll();
+        if (local_console) {
+            int y0 = 0, y1 = 0;
+            if (fbcon_update(&y0, &y1) && y1 > y0) {
+                fb_present_rect(0, y0, fb_surface()->w, y1 - y0);
+                fb_frame_done();
+            }
+        }
         static uint64_t last_sec, seconds;
         if (timer_get_ticks() - last_sec >= TIMER_HZ) {          /* раз в секунду: Разум, опыт, журнал, сборка стеков */
             last_sec = timer_get_ticks();

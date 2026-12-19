@@ -42,6 +42,12 @@ int kira_vtd_domain_create(struct kira_vtd_domain *domain,
    The hardware caches are invalidated before any table page is released. */
 int kira_vtd_domain_release(struct kira_vtd_domain *domain,
                             const struct kira_vtd_platform *platform);
+/* published is set before invalidation, even if the invalidation fails. */
+int kira_vtd_domain_map_4k_tracked(struct kira_vtd_domain *domain,
+                                   uint64_t iova, uint64_t physical,
+                                   uint32_t permissions,
+                                   const struct kira_vtd_platform *platform,
+                                   int *published);
 int kira_vtd_domain_map_4k(struct kira_vtd_domain *domain,
                            uint64_t iova, uint64_t physical,
                            uint32_t permissions,

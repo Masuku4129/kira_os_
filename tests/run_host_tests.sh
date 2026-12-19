@@ -23,6 +23,10 @@ $CC $FLAGS -o $T/logic tests/logic_test.c immune.c sha256.c \
     -Wl,--defsym=text_start=text_area -Wl,--defsym=text_end=text_area+512
 $T/logic
 
+echo "== VirtIO GPU 2D wire layout =="
+$CC $FLAGS -fsanitize=address,undefined -o "$T/virtio-gpu-wire" tests/virtio_gpu_wire_test.c
+"$T/virtio-gpu-wire"
+
 echo "== watchdog pause accounting =="
 $CC $FLAGS -o "$T/watchdog-timing" tests/watchdog_timing_test.c
 "$T/watchdog-timing"
@@ -141,9 +145,9 @@ echo "== Intel VT-d DMAR topology parser (DRHD, RMRR, hostile input) =="
 $CC $FLAGS -fsanitize=address,undefined -o $T/iommu-vtd tests/iommu_vtd_test.c iommu_vtd.c
 $T/iommu-vtd
 
-echo "== VT-d end to end (iommu.c against a hardware model: DMAR -> contexts -> TE -> domains -> maps -> faults; scenarios A-E) =="
+echo "== VT-d end to end (iommu.c against a hardware model: DMAR -> contexts -> TE -> domains -> maps -> faults; scenarios A-I) =="
 $CC $FLAGS -fsanitize=address,undefined -o $T/iommu tests/iommu_test.c iommu.c iommu_vtd.c drivers/iommu/intel_vtd.c drivers/iommu/vtd_domain.c
-for s in A B C D E; do $T/iommu $s; done
+for s in A B C D E F G H I; do $T/iommu $s; done
 
 echo "== ARM SMMUv3 prepare (platform validation, stream table and allocation unwind) =="
 $CC $FLAGS -fsanitize=address,undefined -o $T/iommu-smmu tests/arm_smmu_prepare_test.c drivers/iommu/arm_smmu.c
@@ -266,7 +270,7 @@ $CC $FLAGS -o $T/gfx tests/gfx_test.c gfx2d.c font8x16.c clock.c klog.c fbcon.c
 $T/gfx
 
 echo "== console command line (Enter, backspace, history, clear, Ctrl keys) =="
-$CC $FLAGS -o $T/console tests/console_test.c console.c hwprofile.c uheap.c percpu.c net.c hda.c
+$CC $FLAGS -o $T/console tests/console_test.c console.c hwprofile.c uheap.c percpu.c net.c hda.c bootinfo.c
 $T/console
 
 if [ "${KIRA_SKIP_GUI:-0}" != 1 ]; then

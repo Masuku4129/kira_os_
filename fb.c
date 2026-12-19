@@ -168,6 +168,42 @@ int fb_attach_linear(uint64_t phys, void* fr, uint32_t w, uint32_t h, uint32_t p
     return 0;
 }
 
+
+int fb_mode_prepare(fb_mode_plan_t* plan, uint32_t w, uint32_t h) {
+    if (!plan || plan->info.back_phys || !ready || !native || !flush_hook ||
+        w < 320 || w > 4096 || (w & 1u) || h < 200 || h > 4096) return -1;
+    uint32_t bytes = w * h * 4;
+    uint64_t phys = pmm_alloc_contiguous((bytes + 4095) / 4096);
+    if (!phys) return -1;
+    plan->info = (fb_info_t){ .width=w, .height=h, .pitch_bytes=w * 4,
+                              .bpp=32, .back_phys=phys, .back_bytes=bytes };
+    plan->front = 0;
+    surface_t prepared = { (uint32_t*)(uintptr_t)phys, (int)w, (int)h, (int)w };
+    gfx_fill(&prepared, 0);
+    return 0;
+}
+
+/* Requires a prepared plan and an already acknowledged scanout of that shape.
+   Swap out the previous CPU buffer, so rollback needs no allocation. */
+void fb_mode_swap(fb_mode_plan_t* plan, uint64_t phys, void* front_pixels) {
+    fb_mode_plan_t old = { info, front };
+    info = plan->info;
+    info.phys = phys;
+    front = front_pixels;
+    back = (surface_t){ (uint32_t*)(uintptr_t)info.back_phys, (int)info.width,
+                         (int)info.height, (int)info.width };
+    uint64_t f = spin_lock_irqsave(&dlk);
+    dx0 = dy0 = 1 << 30; dx1 = dy1 = 0;
+    spin_unlock_irqrestore(&dlk, f);
+    *plan = old;
+}
+
+void fb_mode_discard(fb_mode_plan_t* plan) {
+    if (!plan || !plan->info.back_phys) return;
+    pmm_free_contiguous(plan->info.back_phys, (plan->info.back_bytes + 4095) / 4096);
+    *plan = (fb_mode_plan_t){ 0 };
+}
+
 void fb_present(void) {
     if (!ready) return;
     if (native && info.pitch_bytes == info.width * 4 && !flush_hook) {
@@ -176,4 +212,16 @@ void fb_present(void) {
         fb_present_rect(0, 0, (int)info.width, (int)info.height);
         fb_frame_done();
     }
+}
+
+void fb_abandon_boot_framebuffer(void) {
+    fb_mode_plan_t old = { info, front };
+    ready = 0;
+    native = 0;
+    flush_hook = 0;
+    front = 0;
+    back = (surface_t){ 0 };
+    info = (fb_info_t){ 0 };
+    dx0 = dy0 = 1 << 30; dx1 = dy1 = 0;
+    fb_mode_discard(&old);
 }
