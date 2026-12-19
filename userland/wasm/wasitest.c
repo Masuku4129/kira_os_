@@ -12,7 +12,8 @@ W("proc_exit") void proc_exit(int code);
 
 typedef struct { const char* p; int n; } iov_t;
 static int len(const char* s) { int n = 0; while (s[n]) n++; return n; }
-static void out(const char* s) { iov_t v = { s, len(s) }; int w; fd_write(1, &v, 1, &w); }
+static int report_fd = 1;
+static void out(const char* s) { iov_t v = { s, len(s) }; int w; fd_write(report_fd, &v, 1, &w); }
 static void num(const char* label, long long v) {
     char b[48]; int n = 0, neg = v < 0; unsigned long long u = neg ? -(unsigned long long)v : (unsigned long long)v; char t[24]; int k = 0;
     do { t[k++] = (char)('0' + u % 10); u /= 10; } while (u);
@@ -43,9 +44,22 @@ int _start(void) {
     int ne = -1, esz = -1; num("environ rc ", environ_sizes_get(&ne, &esz)); num("environ n ", ne);
     unsigned char st[24]; num("fdstat rc ", fd_fdstat_get(1, st)); num("fdstat filetype ", st[0]);
     long long pos; num("seek stdout rc ", fd_seek(1, 0, 0, &pos));    /* 70 (SPIPE) */
-    num("close stdout rc ", fd_close(1)); num("close fd 9 rc ", fd_close(9));
-    out("wasi: done\n");
+    const int close_stdout = fd_close(1);
+    report_fd = 2;  /* stderr must remain usable when stdout closes. */
+    num("close stdout rc ", close_stdout);
+    const iov_t closed_write = { "CLOSED STREAM MUST NOT WRITE\n", 29 };
+    w = -1;
+    num("write closed stdout rc ", fd_write(1, &closed_write, 1, &w));
+    num("seek closed stdout rc ", fd_seek(1, 0, 0, &pos));
+    num("stat closed stdout rc ", fd_fdstat_get(1, st));
+    num("reclose stdout rc ", fd_close(1));
+    num("close fd 9 rc ", fd_close(9));
+    num("close stdin rc ", fd_close(0));
+    num("stat closed stdin rc ", fd_fdstat_get(0, st));
+    num("stderr still open rc ", fd_fdstat_get(2, st));
+    out("wasi: stdio close lifecycle done\n");
+    if (fd_close(2) != 0 || fd_fdstat_get(2, st) != 8 ||
+        fd_write(2, &closed_write, 1, &w) != 8 || fd_close(2) != 8) proc_exit(4);
     proc_exit(3);
-    out("wasi: NOT REACHED\n");
     return 0;
 }

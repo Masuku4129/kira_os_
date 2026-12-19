@@ -768,12 +768,16 @@ static u64 pop64(u64 x) { u64 n = 0; while (x) { n += x & 1; x >>= 1; } return n
 
 /* WASI 0.1, подмножество. Коды ошибок WASI: BADF 8, INVAL 28, NOSYS 52, SPIPE 70, FAULT 21. Результат - i32 errno (0 - успех). */
 enum { W_OK = 0, W_BADF = 8, W_FAULT = 21, W_INVAL = 28, W_NOSYS = 52, W_SPIPE = 70 };
+/* This runtime creates one native process per module. No WASI descriptor
+   outside these three stdio entries is created by the supported imports. */
+static u32 wasi_stdio;
+static int wasi_fd_open(u32 fd) { return fd < 3 && (wasi_stdio & (1u << fd)); }
 static int wasi_put32(u32 p, u32 v, u64 lim) { if ((u64)p + 4 > lim) return 0; st32(mem + p, v); return 1; }
 static u64 wasi_call(u32 id, const u64* a, u64 lim) {
     switch (id) {
     case IMP_W_FD_WRITE: {
         u32 fd = (u32)a[0], iov = (u32)a[1], n = (u32)a[2], out = (u32)a[3];
-        if (fd != 1 && fd != 2) return W_BADF;
+        if ((fd != 1 && fd != 2) || !wasi_fd_open(fd)) return W_BADF;
         if (n > 1024 || (u64)iov + (u64)n * 8 > lim || (u64)out + 4 > lim) return W_FAULT;
         u64 total = 0;
         for (u32 i = 0; i < n; i++) {                               /* сначала проверить все записи: частичный вывод при ошибке не допускается */
@@ -799,11 +803,16 @@ static u64 wasi_call(u32 id, const u64* a, u64 lim) {
     case IMP_W_ARGS_SIZES_GET: case IMP_W_ENVIRON_SIZES_GET:
         return (wasi_put32((u32)a[0], 0, lim) && wasi_put32((u32)a[1], 0, lim)) ? W_OK : W_FAULT;
     case IMP_W_ARGS_GET: case IMP_W_ENVIRON_GET: return W_OK;       /* списки пусты: писать нечего */
-    case IMP_W_FD_CLOSE: return (u32)a[0] <= 2 ? W_OK : W_BADF;
-    case IMP_W_FD_SEEK: return (u32)a[0] <= 2 ? W_SPIPE : W_BADF;
+    case IMP_W_FD_CLOSE: {
+        const u32 fd = (u32)a[0];
+        if (!wasi_fd_open(fd)) return W_BADF;
+        wasi_stdio &= ~(1u << fd);
+        return W_OK;
+    }
+    case IMP_W_FD_SEEK: return wasi_fd_open((u32)a[0]) ? W_SPIPE : W_BADF;
     case IMP_W_FD_FDSTAT_GET: {
         u32 fd = (u32)a[0], p = (u32)a[1];
-        if (fd > 2) return W_BADF;
+        if (!wasi_fd_open(fd)) return W_BADF;
         if ((u64)p + 24 > lim) return W_FAULT;
         for (u32 i = 0; i < 24; i++) mem[p + i] = 0;
         mem[p] = 2;                                                 /* filetype: символьное устройство */
@@ -1142,6 +1151,7 @@ oob:
 #endif
 
 int umain(void) {
+    wasi_stdio = 7u; /* A fresh instance starts with independent 0, 1, 2. */
     char path[128];
     if (k_grant_name(path, sizeof path) <= 0) { say("wasm: usage: wasm /path/module.wasm (or double click in Files)\n"); return 1; }
     deadline_ns = deadline_start_ns = 0;
