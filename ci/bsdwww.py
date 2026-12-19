@@ -1,17 +1,24 @@
 """Тестовый «хозяин» драйверов BSD для сценария drvget-bsd: рецепт и сгенерированные файлы (tools/bsd_recipe.py) + зеркало файлов корпуса OpenBSD
-под теми же путями и теми же SHA-256, что в рецепте. Возвращает (каталог, первые 8 знаков хеша набора) или None, если корпус недоступен."""
+под теми же путями и теми же SHA-256, что в рецепте. Возвращает (каталог, имя рецепта, первые 8 знаков хеша набора)."""
 import hashlib, os, shutil, struct, subprocess, sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 def build(name="ne_pci", cset="ne2k", mirror="https://10.0.2.100/bsd", out="ci-out/bsdwww"):
-    if subprocess.run([sys.executable, os.path.join(ROOT, "tools/bsd_corpus.py"), "fetch"], capture_output=True).returncode: return None
+    fetch = subprocess.run([sys.executable, os.path.join(ROOT, "tools/bsd_corpus.py"), "fetch"],
+                           capture_output=True, text=True)
+    if fetch.returncode:
+        if fetch.stderr:
+            sys.stderr.write(fetch.stderr)
+        raise RuntimeError(f"OpenBSD fixture fetch failed (exit {fetch.returncode})")
     commit = [l.split()[1] for l in open(os.path.join(ROOT, "drivers/bsdcorpus/manifest.txt")) if l.startswith("commit ")][0]
     sysd = os.path.join(ROOT, "build-bsd/corpus", cset, "sys")
     w = os.path.abspath(out); shutil.rmtree(w, ignore_errors=True); os.makedirs(w)
     r = subprocess.run([sys.executable, os.path.join(ROOT, "tools/bsd_recipe.py"), sysd, os.path.join(ROOT, "drivers/bsdcorpus/index.txt"),
                         os.path.join(ROOT, "build-bsd/corpus/pcidevs/sys/dev/pci/pcidevs"), name, commit, w, "--corpus-base", mirror], capture_output=True, text=True)
-    if r.returncode: sys.stderr.write(r.stderr); return None
+    if r.returncode:
+        sys.stderr.write(r.stderr)
+        raise RuntimeError(f"OpenBSD recipe fixture generation failed (exit {r.returncode})")
     dn = min(os.listdir(w), key=len); d = os.path.join(w, dn)
     rec = open(os.path.join(d, "drvget.rec")).read().splitlines()
     names = ["drvget.rec"]

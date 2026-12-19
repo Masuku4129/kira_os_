@@ -546,6 +546,19 @@ def run(sc, args):
     return result
 
 
+def select_scenarios(available, requested, unavailable, run_all):
+    names = {case["name"] for case in available}
+    selected_names = list(dict.fromkeys(
+        [case["name"] for case in available] + list(unavailable) if run_all else requested))
+    selected = [case for case in available if case["name"] in selected_names]
+    return selected, {
+        "requested": selected_names,
+        "selected": [case["name"] for case in selected],
+        "skipped": {name: unavailable[name] for name in selected_names if name not in names and name in unavailable},
+        "unknown": [name for name in selected_names if name not in names and name not in unavailable],
+    }
+
+
 def main():
     # Scenario definitions prepare test fixture files and may fetch BSD sources.
     # Import them only when running the CLI, not when importing the VM for tests.
@@ -567,11 +580,19 @@ def main():
     a.kvm = os.access("/dev/kvm", os.R_OK | os.W_OK)
     if a.timeout_scale is None:
         a.timeout_scale = 1.0 if a.kvm else 6.0
-    chosen = scenarios.ALL if a.all else [s for s in scenarios.ALL if s["name"] in a.scenario]
-    if not chosen:
+    chosen, coverage = select_scenarios(scenarios.ALL, a.scenario, scenarios.UNAVAILABLE, a.all)
+    os.makedirs(a.out, exist_ok=True)
+    with open(os.path.join(a.out, "qemu-coverage.json"), "w", encoding="utf-8") as f:
+        json.dump(coverage, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    for name, reason in coverage["skipped"].items():
+        print(f"SKIP {name}: {reason}", file=sys.stderr)
+    for name in coverage["unknown"]:
+        print(f"FAIL unknown QEMU scenario: {name}", file=sys.stderr)
+    if not chosen and not coverage["skipped"]:
         print("нет сценариев (см. --list)")
         return 2
-    fails = 0
+    fails = len(coverage["unknown"])
     summary = []
     for sc in chosen:
         r = run(sc, a)
@@ -580,7 +601,6 @@ def main():
         print(line + ("" if r["ok"] else "\n     " + (r["error"] or "").replace("\n", "\n     ")), flush=True)
         summary.append(r)
         fails += not r["ok"]
-    os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "summary.json"), "w") as f:
         json.dump(summary, f, ensure_ascii=False, indent=1)
     return 1 if fails else 0

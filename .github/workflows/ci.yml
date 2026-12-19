@@ -161,7 +161,7 @@ jobs:
       - name: Mind synchronization source invariants
         run: python3 ci/check_mind_sync.py
       - name: QMP disconnect and QEMU log regression tests
-        run: python3 -m unittest ci.test_qmp ci.test_qemu_diagnostics
+        run: python3 -m unittest ci.test_qmp ci.test_qemu_diagnostics ci.test_vm_selection
       - name: binary image audit parser regression tests
         run: python3 -m unittest ci.test_audit_image
       - name: production image policy regression tests
@@ -474,6 +474,7 @@ jobs:
           name: vm-shard-${{ matrix.shard }}
           path: |
             ci-out/*/
+            ci-out/qemu-coverage.json
             !ci-out/*/*.img
 
   mind-quality:
@@ -640,6 +641,10 @@ jobs:
               except Exception as exc:
                   failed += 1
                   lines.append(f"- FAIL: {path}: invalid JSON ({exc})")
+          for path in sorted(pathlib.Path("results").rglob("qemu-coverage.json")):
+              coverage = json.loads(path.read_text())
+              lines.extend(f"- SKIP: {name} ({why})" for name, why in coverage["skipped"].items())
+              lines.extend(f"- FAIL: requested QEMU scenario missing: {name}" for name in coverage["unknown"])
           lines += ["", f"QEMU result files: {count}; PASS: {passed}; FAIL: {failed}", ""]
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
               out.write("\n".join(lines))
@@ -681,6 +686,10 @@ jobs:
                                ": " + ("PASS" if item.get("ok") else "FAIL") + detail)
               except Exception as exc:
                   lines.append("- FAIL " + str(path) + ": invalid JSON: " + str(exc))
+          for path in sorted(pathlib.Path("results").rglob("qemu-coverage.json")):
+              coverage = json.loads(path.read_text())
+              lines.extend(f"- SKIP: {name} ({why})" for name, why in coverage["skipped"].items())
+              lines.extend(f"- FAIL: requested QEMU scenario missing: {name}" for name in coverage["unknown"])
           lines += ["", "QEMU result files: " + str(found), ""]
           pathlib.Path("results/SUMMARY.md").write_text("\n".join(lines))
           PY
