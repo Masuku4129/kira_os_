@@ -140,9 +140,9 @@ static int reset(virtio_dev_t* v) {
     return -1;
 }
 
-void virtio_fail(virtio_dev_t* v) {
+int virtio_fail(virtio_dev_t* v) {
     status_set(v, status_get(v) | VIRTIO_ST_FAILED);
-    (void)reset(v);
+    return reset(v);
 }
 
 int virtio_begin(virtio_dev_t* v, uint64_t want) {

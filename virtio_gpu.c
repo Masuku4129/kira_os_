@@ -26,10 +26,18 @@ static uint32_t send(uint32_t len, uint32_t rlen) {
     return ((vgpu_hdr_t*)resp)->type;
 }
 
+/* DMA-буферы намеренно остаются зарезервированными: эта ветка не выполняет
+   управляемый отзыв отображений и не перепривязывает framebuffer. */
+static void gpu_disable(void) {
+    if (virtio_fail(&dev) != 0)
+        uart_print("[KIRA GPU] VirtIO reset not acknowledged; buffers remain reserved.\n");
+}
+
 /* Изменённая область кадра - устройству: перенос из подложки и показ. Вызывается после сборки кадра. */
 static void gpu_flush(int x, int y, int w, int h) {
-    if (!up || w <= 0 || h <= 0) return;
+    if (w <= 0 || h <= 0) return;
     uint64_t f = spin_lock_irqsave(&lk);
+    if (!up) { spin_unlock_irqrestore(&lk, f); return; }
     vgpu_transfer_t* t = (vgpu_transfer_t*)cmd;
     vgpu_transfer_2d(t, 1, (uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h,
                      ((uint64_t)y * W + (uint64_t)x) * 4);
@@ -39,25 +47,34 @@ static void gpu_flush(int x, int y, int w, int h) {
         vgpu_flush_2d(fl, 1, (uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h);
         r = send(sizeof *fl, sizeof(vgpu_hdr_t));
     }
+    if (r != VGPU_OK_NODATA) up = 0;   /* stop submissions before releasing the queue lock */
     spin_unlock_irqrestore(&lk, f);
-    if (r != VGPU_OK_NODATA) { up = 0; uart_print("[KIRA GPU] virtio-gpu stopped answering: the screen is frozen, the system keeps running.\n"); }
+    if (r != VGPU_OK_NODATA) {
+        gpu_disable();
+        uart_print("[KIRA GPU] virtio-gpu stopped answering: the screen is frozen, the system keeps running.\n");
+    }
 }
 
 int virtio_gpu_probe(void) {
     const pci_dev_t* p = pci_find(VIRTIO_VENDOR, VIRTIO_GPU_DEVICE);
     if (!p) return -1;
-    if (virtio_attach(&dev, p) || virtio_begin(&dev, 0) || virtio_queue_setup(&dev, &ctrl, 0, 64)) {
+    if (virtio_attach(&dev, p) || virtio_begin(&dev, 0)) {
         uart_print("[KIRA GPU] virtio-gpu found but did not start.\n");
+        return -2;
+    }
+    if (virtio_queue_setup(&dev, &ctrl, 0, 64)) {
+        gpu_disable();
+        uart_print("[KIRA GPU] virtio-gpu control queue did not start.\n");
         return -2;
     }
     virtio_driver_ok(&dev);
     cmd = (uint8_t*)virtio_dma_alloc(4096, &cmd_phys);
     resp = (uint8_t*)virtio_dma_alloc(4096, &resp_phys);
-    if (!cmd || !resp) { virtio_fail(&dev); return -3; }
+    if (!cmd || !resp) { gpu_disable(); return -3; }
 
     vgpu_info_t* di = (vgpu_info_t*)resp;
     vgpu_get_display_info((vgpu_hdr_t*)cmd);
-    if (send(sizeof(vgpu_hdr_t), sizeof *di) != VGPU_OK_DISPLAY_INFO) { virtio_fail(&dev); return -4; }
+    if (send(sizeof(vgpu_hdr_t), sizeof *di) != VGPU_OK_DISPLAY_INFO) { gpu_disable(); return -4; }
     W = di->mode[0].r.w; H = di->mode[0].r.h;
     if (!di->mode[0].enabled || W < 320 || H < 200) { W = 1024; H = 768; }   /* экран не задан хозяином - обычный */
     if (W > 4096) W = 4096;
@@ -66,7 +83,7 @@ int virtio_gpu_probe(void) {
 
     uint64_t fb_phys;
     uint8_t* fbm = (uint8_t*)virtio_dma_alloc(W * H * 4, &fb_phys);   /* подложка: непрерывная, видна устройству */
-    if (!fbm) { virtio_fail(&dev); return -5; }
+    if (!fbm) { gpu_disable(); return -5; }
 
     vgpu_create_t* c = (vgpu_create_t*)cmd;
     vgpu_create_2d(c, 1, W, H);
@@ -81,9 +98,9 @@ int virtio_gpu_probe(void) {
         vgpu_set_scanout(s, 1, 0, W, H);
         ok = send(sizeof *s, sizeof(vgpu_hdr_t)) == VGPU_OK_NODATA;
     }
-    if (!ok) { uart_print("[KIRA GPU] virtio-gpu refused the 2D resource.\n"); virtio_fail(&dev); return -6; }
-    up = 1;
-    if (fb_attach_linear(fb_phys, fbm, W, H, W * 4, gpu_flush) != 0) { up = 0; return -7; }
+    if (!ok) { uart_print("[KIRA GPU] virtio-gpu refused the 2D resource.\n"); gpu_disable(); return -6; }
+    if (fb_attach_linear(fb_phys, fbm, W, H, W * 4, gpu_flush) != 0) { gpu_disable(); return -7; }
+    up = 1;    /* probe runs before the display thread starts */
     uart_print("[KIRA GPU] virtio-gpu: "); uart_print_dec(W); uart_print("x"); uart_print_dec(H);
     uart_print(" 2D scanout, frames are sent to the host after each composed frame.\n");
     return 0;
