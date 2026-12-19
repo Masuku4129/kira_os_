@@ -79,13 +79,35 @@ int vfs_flush(int n) {
 
 uint32_t vfs_generation(void) { return __atomic_load_n(&gen, __ATOMIC_ACQUIRE); }
 
+_Static_assert(VFS_MAX <= 100, "USB mount names support at most two digits");
+void vfs_mount_name(int n, char out[8]) {
+    *out++ = 'u'; *out++ = 's'; *out++ = 'b';
+    if (n >= 10) *out++ = (char)('0' + n / 10);
+    *out++ = (char)('0' + n % 10);
+    *out = 0;
+}
+static int is_digit(char c) { return c >= '0' && c <= '9'; }
+int vfs_mount_index(const char* name, const char** end) {
+    if (name[0] != 'u' || name[1] != 's' || name[2] != 'b' || !is_digit(name[3])) return -1;
+    int n = name[3] - '0';
+    name += 4;
+    if (is_digit(*name)) {
+        if (n == 0) return -1;
+        n = n * 10 + (*name++ - '0');
+        if (is_digit(*name)) return -1;
+    }
+    if (n >= VFS_MAX) return -1;
+    *end = name;
+    return n;
+}
+
 int vfs_mounts(vfs_info_t* out, int max) {
     int k = 0;
     for (int i = 0; i < VFS_MAX && k < max; i++) {
         vl_lock(&lk[i]);
         if (mnt[i].used) {
             vfs_info_t* o = &out[k++];
-            o->name[0] = 'u'; o->name[1] = 's'; o->name[2] = 'b'; o->name[3] = (char)('0' + i); o->name[4] = 0;
+            vfs_mount_name(i, o->name);
             for (int j = 0; j < 12; j++) o->label[j] = mnt[i].vol->label[j];
             for (int j = 0; j < 48; j++) o->desc[j] = mnt[i].desc[j];
             fat_info(mnt[i].vol, &o->total_kb, &o->free_kb);
@@ -104,9 +126,12 @@ int vfs_any(void) {
 
 /* "/usbN" или "/usbN/..." -> номер тома и путь внутри; -1 - путь KiraFS. */
 static int route(const char* p, const char** rest) {
-    if (p[0] != '/' || p[1] != 'u' || p[2] != 's' || p[3] != 'b' || p[4] < '0' || p[4] >= '0' + VFS_MAX || (p[5] && p[5] != '/')) return -1;
-    *rest = p[5] ? p + 5 : "/";
-    return p[4] - '0';
+    if (*p != '/') return -1;
+    const char* end;
+    int n = vfs_mount_index(p + 1, &end);
+    if (n < 0 || (*end && *end != '/')) return -1;
+    *rest = *end ? end : "/";
+    return n;
 }
 
 #define ON_VOL(call_kfs, call_fat) do {                                              \
@@ -163,7 +188,7 @@ int vfs_list(const char* path, kfs_list_cb cb, void* ctx) {
     if (r || !root) return r;
     for (int i = 0; i < VFS_MAX; i++) {                                    /* тома - каталоги в корне */
         if (!mnt[i].used) continue;
-        char name[8] = { 'u', 's', 'b', (char)('0' + i), 0 };
+        char name[8]; vfs_mount_name(i, name);
         kfs_stat_t st = { KFS_DIR, 0, 0 };
         if (cb(ctx, name, &st)) break;
     }

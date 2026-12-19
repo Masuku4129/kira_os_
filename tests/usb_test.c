@@ -126,7 +126,43 @@ static int typed(const char* want) {
 static int img_read(blk_dev_t* d, uint64_t l, uint32_t c, void* o) { memcpy(o, (uint8_t*)d->priv + l * 512, (size_t)c * 512); return 0; }
 static void key(mdev_t* k, uint8_t usage) { uint8_t r[8] = { 0, 0, usage }, z[8] = { 0 }; mdev_report(k, r, 8); mdev_report(k, z, 8); }
 
+/* One immutable FAT16 image, 64 independent mount states. */
+static int count_mount_names(void* ctx, const char* name, const kfs_stat_t* st) {
+    unsigned* mask = ctx;
+    if (st->type == KFS_DIR && !strcmp(name, "usb10")) *mask |= 1;
+    if (st->type == KFS_DIR && !strcmp(name, "usb63")) *mask |= 2;
+    return 0;
+}
+
+static void vfs_many_mounts(void) {
+    static fat_vol_t volumes[VFS_MAX];
+    blk_dev_t disk = { .sectors = MSTICK_SECTORS, .read = img_read, .priv = mstick_image() };
+    for (int i = 0; i < VFS_MAX; i++) {
+        CHECK(fat_mount(&volumes[i], &disk, 2048, MSTICK_SECTORS - 2048) == 0);
+        CHECK(vfs_mount_fat_ro(&volumes[i], "test") == i);
+    }
+    CHECK(vfs_mount_fat_ro(&volumes[0], "extra") == -1);
+    vfs_info_t found[VFS_MAX];
+    CHECK(vfs_mounts(found, VFS_MAX) == VFS_MAX);
+    CHECK(!strcmp(found[4].name, "usb4") && !strcmp(found[9].name, "usb9"));
+    CHECK(!strcmp(found[10].name, "usb10") && !strcmp(found[63].name, "usb63"));
+    unsigned mask = 0;
+    CHECK(vfs_list("/", count_mount_names, &mask) == 0 && mask == 3);
+    kfs_stat_t st;
+    CHECK(vfs_stat("/usb10", &st) == 0 && st.type == KFS_DIR);
+    char file[12];
+    CHECK(vfs_read("/usb63/hello.txt", 0, file, sizeof file) == sizeof file && !memcmp(file, "privet, kira", sizeof file));
+    CHECK(vfs_stat("/usb64", &st) == KFS_ERR_NOFS && vfs_stat("/usb01", &st) == KFS_ERR_NOFS);
+    CHECK(vfs_unlink("/usb10") == KFS_ERR_INVAL);
+    vfs_unmount(10);
+    CHECK(vfs_stat("/usb10", &st) == KFS_ERR_NOFS && vfs_stat("/usb1", &st) == 0);
+    for (int i = 0; i < VFS_MAX; i++) if (i != 10) vfs_unmount(i);
+    CHECK(vfs_mounts(found, VFS_MAX) == 0);
+    puts("vfs: all 64 decimal mount names, routing, and independent unmount passed");
+}
+
 int main(void) {
+    vfs_many_mounts();
     input_init();
     static mdev_t kbd, tab, hub, fshub, kbd2, kbd3, stick, ro, empty;
 

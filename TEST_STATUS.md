@@ -17,3 +17,8 @@ cc -O1 -g -Wall -Werror -DKIRA_HOST_TEST -I. -Iarch/x86_64 -no-pie \
   -o /tmp/kira-wm-test tests/wm_test.c wm.c gfxui.c gfx2d.c font8x16.c icons.c brainfx.c
 /tmp/kira-wm-test
 ```
+
+### VFS/USB, G/H/N
+
+- `tests/usb_test.c` с моделью USB и реальным разбором FAT16: RED на исходном коде при проверке имен `usb10` и `usb63`. GREEN после исправления с ASan/UBSan: 64 монтирования, список корня, чтение реального файла через `/usb63`, независимое отмонтирование `/usb10` и полный USB host fixture.
+- `cc -Wall -Werror -ffreestanding -I. -Iarch/x86_64 -c fscmd.c`: PASS на хосте. Это не физический USB.
