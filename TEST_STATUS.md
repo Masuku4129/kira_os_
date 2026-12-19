@@ -28,3 +28,8 @@ cc -O1 -g -Wall -Werror -DKIRA_HOST_TEST -I. -Iarch/x86_64 -no-pie \
 - `bash tests/uefi_boot_wrapper_test.sh`: RED на старой обёртке (сбой сборки вернул 0), GREEN на исправленной (ошибка, необязательный пропуск, строгий FAIL и проверка пары OVMF).
 - `bash -n` для изменённых shell-скриптов: PASS.
 - `bash tests/uefi_boot_test.sh` на рабочем компьютере: **SKIP**, нет пары OVMF CODE/VARS. Модель теста обёртки не заменяет запуск настоящей прошивки.
+
+### KCC, E/N
+
+- Шесть отрицательных файлов (float, short и varargs в двух порядках) и один положительный файл: исходный KCC принимал все шесть некорректных вариантов, исправленный принимает только корректный набор, как GCC 14 `-std=c99 -fsyntax-only`.
+- Сборка KCC: GCC, `-fsanitize=address,undefined -no-pie`, PASS. LeakSanitizer отключён только для этого локального процесса: среда не даёт ему завершиться; ASan/UBSan активны. Не подменяет полное self-host / CI.

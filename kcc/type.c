@@ -115,7 +115,19 @@ int ty_compat(const Type *a, const Type *b) {
     case TY_ARRAY: return ty_compat(a->base, b->base) && (a->alen < 0 || b->alen < 0 || a->alen == b->alen);
     case TY_FUNC: {
         if (!ty_compat(a->base, b->base)) return 0;
-        if (a->noproto || b->noproto) return 1;
+        if (a->noproto && b->noproto) return 1;
+        if (a->noproto || b->noproto) {
+            /* C99 6.7.5.3: an unspecified list is compatible only with a
+               non-variadic prototype whose parameters survive default promotions. */
+            const Type *proto = a->noproto ? b : a;
+            if (proto->variadic) return 0;
+            for (Param *p = proto->params; p; p = p->next) {
+                Type *t = p->ty;
+                Type *promoted = t->k == TY_FLOAT ? &ty_double : ty_is_int(t) ? ty_promote(t) : t;
+                if (!ty_compat(t, promoted)) return 0;
+            }
+            return 1;
+        }
         if (a->variadic != b->variadic) return 0;
         Param *p = a->params, *q = b->params;
         for (; p && q; p = p->next, q = q->next) if (!ty_compat(p->ty, q->ty)) return 0;
