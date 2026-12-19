@@ -245,9 +245,8 @@ void fscmd_umount(const char* arg) {
     if (n < 0 || *skip_sp(end)) {
         uart_print("использование: umount usb0 (тома: df)\n"); return;
     }
-    int r = vfs_flush(n);
+    int r = vfs_unmount_sync(n);
     if (r) { fail(arg, r); return; }
-    vfs_unmount(n);
     char name[8]; vfs_mount_name(n, name);
     uart_print("/"); uart_print(name); uart_print(": записано и отключено - можно вынимать\n");
 }

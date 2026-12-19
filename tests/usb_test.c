@@ -173,13 +173,17 @@ static void vfs_flush_failure(void) {
     flush_status = -1; flush_calls = 0;
     CHECK(vfs_flush(0) == KFS_ERR_IO && flush_calls == 1);
     CHECK(vfs_set_read_only(0, 1) == KFS_ERR_IO && flush_calls == 2);
+    CHECK(vfs_unmount_sync(0) == KFS_ERR_IO && flush_calls == 3);
     vfs_info_t info;
     CHECK(vfs_mounts(&info, 1) == 1 && !info.read_only && vfs_generation() == gen);
     flush_status = 0;
-    CHECK(vfs_set_read_only(0, 1) == 0 && flush_calls == 3);
+    CHECK(vfs_set_read_only(0, 1) == 0 && flush_calls == 4);
     CHECK(vfs_mounts(&info, 1) == 1 && info.read_only && vfs_generation() != gen);
-    CHECK(vfs_flush(0) == 0 && flush_calls == 3);
-    vfs_unmount(0);
+    CHECK(vfs_flush(0) == 0 && flush_calls == 4);
+    CHECK(vfs_unmount_sync(0) == 0 && flush_calls == 4 && vfs_mounts(&info, 1) == 0);
+    CHECK(vfs_unmount_sync(0) == KFS_ERR_NOFS);
+    CHECK(vfs_mount_fat(&vol, "flush test") == 0);
+    CHECK(vfs_unmount_sync(0) == 0 && flush_calls == 5 && vfs_mounts(&info, 1) == 0);
     puts("vfs: block flush failure is returned and can be retried");
 }
 
@@ -304,6 +308,24 @@ int main(void) {
     stick.sync_phase_err = 0; stick.sync_key = 0; stick.sync_asc = 0;
     CHECK(vfs_flush(0) == 0 && vfs_set_read_only(0, 1) == 0);             /* recovery and retry */
     puts("usbmsc: cache flush propagates medium, deferred and transport errors");
+
+    /* A manually unmounted drive may remain connected while the slot is reused. */
+    CHECK(vfs_unmount_sync(0) == 0);
+    static fat_vol_t replacement;
+    blk_dev_t replacement_disk = { .sectors = MSTICK_SECTORS, .read = img_read, .priv = img };
+    CHECK(fat_mount(&replacement, &replacement_disk, 2048, MSTICK_SECTORS - 2048) == 0);
+    CHECK(vfs_mount_fat_ro(&replacement, "replacement") == 0);
+    uint32_t previous_gen = vfs_generation();
+    mhub_unplug(&hub, 2);
+    spin(3);
+    CHECK(msc_count() == 0 && vfs_generation() == previous_gen);
+    CHECK(vfs_mounts(vi, 4) == 1 && !strcmp(vi[0].desc, "replacement"));
+    CHECK(vfs_read("/usb0/hello.txt", 0, buf, 12) == 12);
+    vfs_unmount(0);
+    mdev_stick(&stick, img, MSTICK_SECTORS, 1);
+    mhub_plug(&hub, 2, &stick);
+    spin(3);
+    CHECK(msc_count() == 1);
 
     /* ---- извлечение: флешку вынули из хаба ---- */
     mhub_unplug(&hub, 2);

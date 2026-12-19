@@ -37,21 +37,42 @@ static int mount_fat(fat_vol_t* vol, const char* desc, int read_only) {
 int vfs_mount_fat(fat_vol_t* vol, const char* desc) { return mount_fat(vol, desc, 0); }
 int vfs_mount_fat_ro(fat_vol_t* vol, const char* desc) { return mount_fat(vol, desc, 1); }
 
-void vfs_unmount(int n) {
-    if (n < 0 || n >= VFS_MAX) return;
-    vl_lock(&lk[n]);                                  /* дождаться, пока операция с томом закончится */
+static void forget_locked(int n) {
     mnt[n].used = 0; mnt[n].read_only = 0; mnt[n].vol = 0;
-    vl_unlock(&lk[n]);
     __atomic_add_fetch(&gen, 1, __ATOMIC_RELEASE);
 }
 
-int vfs_unmount_try(int n) {
+void vfs_unmount(int n) {
+    if (n < 0 || n >= VFS_MAX) return;
+    vl_lock(&lk[n]);                                  /* дождаться, пока операция с томом закончится */
+    if (mnt[n].used) forget_locked(n);
+    vl_unlock(&lk[n]);
+}
+
+int vfs_unmount_try_owned(int n, const fat_vol_t* vol) {
     if (n < 0 || n >= VFS_MAX) return 0;
     if (!vl_trylock(&lk[n])) return -1;
-    mnt[n].used = 0; mnt[n].vol = 0;
+    int was_mounted = mnt[n].used && mnt[n].vol == vol;
+    if (was_mounted) forget_locked(n);
     vl_unlock(&lk[n]);
-    __atomic_add_fetch(&gen, 1, __ATOMIC_RELEASE);
-    return 0;
+    return was_mounted;
+}
+
+int vfs_owns_mount(int n, const fat_vol_t* vol) {
+    if (n < 0 || n >= VFS_MAX) return 0;
+    vl_lock(&lk[n]);
+    int owns = mnt[n].used && mnt[n].vol == vol;
+    vl_unlock(&lk[n]);
+    return owns;
+}
+
+int vfs_unmount_sync(int n) {
+    if (n < 0 || n >= VFS_MAX) return KFS_ERR_INVAL;
+    vl_lock(&lk[n]);
+    int r = !mnt[n].used ? KFS_ERR_NOFS : mnt[n].read_only ? KFS_OK : fat_flush(mnt[n].vol);
+    if (r == KFS_OK) forget_locked(n);
+    vl_unlock(&lk[n]);
+    return r;
 }
 
 /* Запись на подключённый том разрешает только человек (команда remount). Возврат в «только чтение» сначала дописывает всё. */

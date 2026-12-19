@@ -266,7 +266,6 @@ void msc_detach(usb_dev_t* d) {
         if (!m->used || m->dev != d || m->gone) continue;
         m->gone = 1;                                                   /* новые операции - сразу ошибка */
         if (d->hc->pipe_close) { d->hc->pipe_close(d->hc, m->in); d->hc->pipe_close(d->hc, m->out); }
-        if (m->vol >= 0) { usb_log("[KIRA USB] storage removed: /usb"); usb_log_dec((uint64_t)m->vol); usb_log(" unmounted\n"); }
         msc_poll();
     }
 }
@@ -276,7 +275,12 @@ void msc_poll(void) {
     for (int i = 0; i < USB_MAX_MSC; i++) {
         msc_t* m = &mscs[i];
         if (!m->used || !m->gone) continue;
-        if (m->vol >= 0 && vfs_unmount_try(m->vol) != 0) continue;
+        int r = vfs_unmount_try_owned(m->vol, &m->fat);
+        if (r < 0) continue;
+        if (r > 0) {
+            char name[8]; vfs_mount_name(m->vol, name);
+            usb_log("[KIRA USB] storage removed: /"); usb_log(name); usb_log(" unmounted\n");
+        }
         m->vol = -1; m->used = 0;
     }
 }
@@ -286,7 +290,10 @@ void msc_print(void (*out)(const char*)) {
         msc_t* m = &mscs[i];
         if (!m->used || m->gone) continue;
         out("  накопитель: "); out(m->vendor); out(" "); out(m->product);
-        if (m->vol >= 0) { char p[8] = { ' ', '/', 'u', 's', 'b', (char)('0' + m->vol), 0 }; out(" ->"); out(p); }
+        if (vfs_owns_mount(m->vol, &m->fat)) {
+            char name[8]; vfs_mount_name(m->vol, name);
+            out(" -> /"); out(name);
+        }
         else out(" (тома FAT нет)");
         out("\n");
     }
