@@ -260,6 +260,18 @@ int main(int argc, char** argv) {
 
     if (sc == 'F') {
         /* No DMA transactions: assert lifecycle acknowledgements only. */
+        /* Exercise actual allocator callbacks on repeatable, confirmed teardown.
+           Mapping/table construction is software-only; no device access occurs. */
+        const unsigned baseline = live_pages;
+        for (unsigned cycle = 0; cycle < 3; ++cycle) {
+            CHECK(iommu_isolate_device(d3) == IOMMU_OK);
+            CHECK(iommu_map(d3, 0x10000, 0x20000, 0x2000, IOMMU_R) == IOMMU_OK);
+            CHECK(live_pages > baseline);
+            CHECK(iommu_unmap_all(d3) == IOMMU_OK);
+            CHECK(iommu_release_device(d3) == IOMMU_OK);
+            CHECK(!iommu_device_isolated(d3));
+            CHECK(live_pages == baseline);
+        }
         CHECK(iommu_isolate_device(d3) == IOMMU_OK);
         CHECK(iommu_map(d3, 0x10000, 0x20000, 0x2000, IOMMU_R) == IOMMU_OK);
         CHECK(iommu_unmap_all(d3) == IOMMU_OK && iommu_device_isolated(d3));
@@ -273,7 +285,7 @@ int main(int argc, char** argv) {
         CHECK(iommu_release_device(d3) == IOMMU_E_HW);
         CHECK(iommu_unmap_all(d3) == IOMMU_E_HW);
         CHECK(live_pages == kept);
-        puts("iommu_test F: confirmed revoke and fail-closed timeout (PASS)");
+        puts("iommu_test F: allocator ownership returned on confirmed teardown, retained on timeout (PASS)");
         return 0;
     }
 
