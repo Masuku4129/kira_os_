@@ -53,6 +53,10 @@ _Static_assert(sizeof(kbi_header_t)==136, "KBI header ABI");
 /* Returns 0 only for a structurally valid v1 handoff. Does not dereference
    physical addresses: only validates offsets and ranges inside blob. */
 int kbi_validate(const void* blob, uint32_t available);
+/* Does the physical range overlap described memory, kernel, modules, or
+   framebuffer? 1 = overlaps, 0 = disjoint, -1 = invalid/incomplete handoff.
+   A disjoint range is not by itself permission to map MMIO. */
+int kbi_boot_range_hits(const void* blob, uint32_t available, uint64_t base, uint64_t length);
 /* Match one complete space/tab-separated option in a validated boot handoff. */
 int kbi_cmdline_has(const void* blob, uint32_t available, const char* token);
 int kbi_from_multiboot2(const void* info, uint32_t available,
