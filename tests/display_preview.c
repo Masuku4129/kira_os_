@@ -13,6 +13,7 @@
 #include "vfs.h"
 #include "wallpaper.h"
 #include "display.h"
+#include "theme.h"
 #include "fb.h"
 #include "klog.h"
 #include "sched.h"
@@ -293,6 +294,16 @@ int main(int argc, char** argv) {
         int x0, x1, y0, y1;
         CHECK(wm_side_center(0, &x0, &y0) == 0 && wm_side_center(1, &x1, &y1) == 0);
         CHECK(x1 > x0 && y0 == y1 && y0 > H - 70 && x0 > WM_SIDE_W);
+        /* The three shipped Dock apps use the same legible foreground, not per-app neon. */
+        for (int i = 0; i < 3; i++) {
+            int x, y, ink = 0;
+            CHECK(wm_side_center(i, &x, &y) == 0);
+            for (int dy = -10; dy <= 10; dy++)
+                for (int dx = -10; dx <= 10; dx++)
+                    ink += px[(y + dy) * W + x + dx] == TH_TEXT_DIM;
+            CHECK(ink >= 12 && "Spatial Dock requires a common outline foreground");
+        }
+
         if (H >= 480) {
             CHECK(wm_tab_center(0, &x0, &y0) == 0 && wm_tab_center(3, &x1, &y1) == 0);
             CHECK(x0 == x1 && x0 < WM_SIDE_W && y0 > WM_TOP_H && y1 > y0);

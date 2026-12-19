@@ -1270,8 +1270,7 @@ static void draw_nav(surface_t* c, int ox, int oy) {
         if (on || i == tab_hover)
             ui_round_rect(c, x, y, NAV_TILE, NAV_TILE, 10, TH_SPATIAL_ACCENT, on ? 56 : 30);
         if (on) ui_round_frame(c, x, y, NAV_TILE, NAV_TILE, 10, TH_SPATIAL_FOCUS, 175);
-        icon_draw(c, x + NAV_TILE / 2, y + NAV_TILE / 2, 22, glyph,
-                  on ? TH_SPATIAL_FOCUS : TH_TEXT_DIM, 0);
+        icon_draw_app(c, x + NAV_TILE / 2, y + NAV_TILE / 2, 24, glyph, on);
         if (i == tab_hover) {
             int w = gfx_text_width(tabs[i].label) + 18;
             if (w > 150) w = 150;
@@ -1308,13 +1307,17 @@ static void draw_side(surface_t* c, int ox, int oy) {
     for (int i = 0; i < side_n; i++) {
         int st = side_state(i, top, 0);
         int running = st > 0, shown = st >= 2, focused = st == 3;
-        uint32_t col = side[i].color;
+        uint32_t col = horizontal ? TH_SPATIAL_FOCUS : side[i].color;
         int tx = side_item_x(i) + ox, ty = side_item_y(i) + oy;
         uint32_t fill = i == side_hover ? ui_mix(TH_TILE, col, 40) : TH_TILE;
-        if (focused) ui_glow(c, tx, ty, ts, ts, 12, 3, col, 140);
+        if (focused && !horizontal) ui_glow(c, tx, ty, ts, ts, 12, 3, col, 140);
         ui_round_rect(c, tx, ty, ts, ts, big ? 12 : 8, fill, 255);
-        ui_round_frame(c, tx, ty, ts, ts, big ? 12 : 8, focused ? col : ui_mix(TH_BORDER, col, i == side_hover ? 160 : 70), 255);
-        icon_draw(c, tx + ts / 2, ty + ts / 2, ts * 26 / TILE, side[i].icon, running ? col : ui_mix(col, TH_TEXT_FAINT, 90), 1);
+        ui_round_frame(c, tx, ty, ts, ts, big ? 12 : 8, focused ? col : ui_mix(TH_BORDER, col, i == side_hover ? 140 : 45), 255);
+        if (horizontal)
+            icon_draw_app(c, tx + ts / 2, ty + ts / 2, ts * 24 / TILE, side[i].icon, focused);
+        else
+            icon_draw(c, tx + ts / 2, ty + ts / 2, ts * 26 / TILE, side[i].icon,
+                      running ? col : ui_mix(col, TH_TEXT_FAINT, 90), 1);
         if (side[i].badge && big) {                         /* буква программы в углу: одинаковые значки различимы */
             char b[2] = { side[i].badge, 0 };
             ui_disc(c, tx + ts - 9, ty + ts - 9, 8, TH_BAR0, 255);
@@ -1521,7 +1524,10 @@ static void draw_launcher(surface_t* c, int ox, int oy) {
             ui_round_rect(c, px + 10 + ox, ry + oy, pw - 20, 32, 10, TH_SPATIAL_ACCENT, 38);
             ui_round_frame(c, px + 10 + ox, ry + oy, pw - 20, 32, 10, TH_SPATIAL_FOCUS, 180);
         }
-        icon_draw(c, px + 34 + ox, ry + 16 + oy, 20, side[i].icon, side[i].color, 0);
+        if (nav_rail())
+            icon_draw_app(c, px + 34 + ox, ry + 16 + oy, 24, side[i].icon, k == l_sel);
+        else
+            icon_draw(c, px + 34 + ox, ry + 16 + oy, 20, side[i].icon, side[i].color, 0);
         ui_text_fit(c, px + 56 + ox, ry + 8 + oy, side[i].label, pw / 3, k == l_sel ? TH_SPATIAL_FOCUS : TH_TEXT);
         if (side[i].desc) ui_text_fit(c, px + 56 + pw / 3 + 10 + ox, ry + 8 + oy, side[i].desc, pw - pw / 3 - 90, TH_TEXT_DIM);
         if (wm_find(side[i].tag) >= 0) gfx_text(c, px + pw - 40 + ox, ry + 8 + oy, "\xE2\x97\x8F", TH_GREEN, -1);

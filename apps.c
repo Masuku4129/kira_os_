@@ -776,8 +776,13 @@ static void draw_file_grid(surface_t* s, const exp_view_t* e, const app_hit_t* h
         if (selected)
             ui_round_frame(s, x + 3, y + 3, GRID_CELL_W - 8, GRID_CELL_H - 9, 12, TH_SPATIAL_FOCUS, 190);
         const int cx = x + GRID_CELL_W / 2;
-        ui_round_rect(s, cx - 25, y + 9, 50, 45, 10, color, 48);
-        icon_draw(s, cx, y + 31, 35, icon, color, 1);
+        if (entry->kind == FM_KIND_PROG) {
+            ui_round_rect(s, cx - 25, y + 9, 50, 45, 10, TH_SPATIAL_ACCENT, selected ? 42 : 22);
+            icon_draw_app(s, cx, y + 31, 24, dock_icon(entry->name), selected);
+        } else {
+            ui_round_rect(s, cx - 25, y + 9, 50, 45, 10, color, 48);
+            icon_draw(s, cx, y + 31, 35, icon, color, 1);
+        }
         int tw = gfx_text_width(entry->name);
         if (tw > GRID_CELL_W - 16) tw = GRID_CELL_W - 16;
         ui_text_fit(s, cx - tw / 2, y + 59, entry->name, GRID_CELL_W - 16, TH_TEXT);
