@@ -46,6 +46,7 @@ struct kira_smmu {
     uint32_t stream_table_lock;
     /* Serializes CMDQ publication through matching CMD_SYNC completion. */
     uint32_t cmdq_lock;
+    uint8_t cmdq_failed; /* No further publication until disable is confirmed. */
     uint32_t stream_ids[8];
 };
 
@@ -56,13 +57,19 @@ enum kira_smmu_result {
     KIRA_SMMU_UNSUPPORTED = -3,
     KIRA_SMMU_MEMORY_FAILED = -4,
     KIRA_SMMU_TIMEOUT = -5,
-    KIRA_SMMU_HARDWARE_ERROR = -6
+    KIRA_SMMU_HARDWARE_ERROR = -6,
+    KIRA_SMMU_BUSY = -7
 };
 
 int kira_smmu_v3_prepare(struct kira_smmu *smmu, uint64_t physical_base,
                          const struct kira_smmu_platform *platform);
 int kira_smmu_v3_enable(struct kira_smmu *smmu,
                         const struct kira_smmu_platform *platform);
+/* Serialize enable/disable externally and keep DMA-capable devices quiesced.
+   A successful sync confirms the controller consumed the SEV fence; neither
+   an enabled queue nor a completed fence authorizes a device. */
+int kira_smmu_v3_sync(struct kira_smmu *smmu,
+                      const struct kira_smmu_platform *platform);
 int kira_smmu_v3_disable(struct kira_smmu *smmu,
                          const struct kira_smmu_platform *platform);
 

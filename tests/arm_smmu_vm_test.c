@@ -1,0 +1,42 @@
+#include "drivers/iommu/arm_smmu.h"
+static _Alignas(16384) uint8_t arena[16u * 4096u];
+static size_t used;
+static void *alloc(void *ctx, size_t pages, uint64_t *phys) {
+    (void)ctx;
+    if (pages > 16u - used) return 0;
+    void *p = arena + used * 4096u;
+    used += pages;
+    *phys = (uintptr_t)p;
+    return p;
+}
+static void release(void *ctx, void *va, uint64_t pa, size_t pages) {
+    (void)ctx; (void)va; (void)pa; (void)pages; /* Arena stays reserved for the test. */
+}
+static volatile void *mapping(void *ctx, uint64_t pa, size_t bytes) {
+    (void)ctx;
+    if (pa != 0x09050000u || bytes != 0x2000u) return 0;
+    return (volatile void *)(uintptr_t)pa;
+}
+static void barrier(void *ctx) { (void)ctx; __asm__ volatile ("dsb sy" ::: "memory"); }
+static void uart(const char *s) {
+    volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)0x09000000u;
+    while (*s) { while (p[6] & (1u << 5)) {} *p = (unsigned char)*s++; }
+}
+static __attribute__((noreturn)) void finish(void) {
+    register uint64_t x0 __asm__("x0") = 0x84000008u; /* PSCI SYSTEM_OFF */
+    __asm__ volatile ("hvc #0" : "+r"(x0) : : "memory");
+    for (;;) __asm__ volatile ("wfi");
+}
+static struct kira_smmu smmu;
+void smoke_main(void) {
+    static const struct kira_smmu_platform p = {.map_mmio=mapping, .alloc_dma_pages=alloc,
+        .free_dma_pages=release, .write_barrier=barrier, .read_barrier=barrier};
+    if (kira_smmu_v3_prepare(&smmu, 0x09050000u, &p)) { uart("SMMU prepare FAIL\n"); finish(); }
+    if (kira_smmu_v3_enable(&smmu, &p)) { uart("SMMU enable or command completion FAIL\n"); finish(); }
+    for (unsigned i=0; i<520; ++i) {
+        if (kira_smmu_v3_sync(&smmu, &p)) { uart("SMMU repeated command completion FAIL\n"); finish(); }
+    }
+    if (kira_smmu_v3_disable(&smmu, &p)) { uart("SMMU disable FAIL\n"); finish(); }
+    uart("SMMUv3 QEMU: 521 command acknowledgements and confirmed disable PASS\n");
+    finish();
+}

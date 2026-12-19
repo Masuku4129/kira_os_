@@ -13,6 +13,27 @@ static unsigned alloc_calls, free_calls, clean_calls, map_calls;
 static unsigned fail_alloc_at, misalign_alloc_at;
 static size_t freed_pages, pool_used;
 static uint64_t next_physical;
+static struct kira_smmu *model;
+static unsigned ack_control, stall_cmd, error_cmd, seen_sync, wrong_cmd;
+
+static void test_sync_controller(void *context)
+{
+    (void)context;
+    if (!ack_control) return;
+    uint32_t *ack = (uint32_t *)(registers_page + 0x24);
+    const uint32_t *control = (const uint32_t *)(registers_page + 0x20);
+    const uint32_t *prod = (const uint32_t *)(registers_page + 0x98);
+    uint32_t *cons = (uint32_t *)(registers_page + 0x9c);
+    *ack = *control;
+    if (!model || !(*ack & 8u) || (*cons & 0x1ffu) == (*prod & 0x1ffu) || stall_cmd) return;
+    const uint64_t *entry = (uint64_t *)model->cmdq + 2u * (*cons & 0xffu);
+    if (entry[0] != 0x2046u || entry[1] != 0) { wrong_cmd++; return; }
+    if (error_cmd) { *cons |= 1u << 24; return; }
+    *cons = *prod;
+    seen_sync++;
+}
+
+static void test_write_barrier(void *context) { (void)context; }
 
 static volatile void *test_map_mmio(void *context, uint64_t physical, size_t length)
 {
@@ -64,6 +85,8 @@ static void reset_test_platform(void)
     memset(dma_pool, 0xa5, sizeof(dma_pool));
     alloc_calls = free_calls = clean_calls = map_calls = 0;
     fail_alloc_at = misalign_alloc_at = 0;
+    model = 0;
+    ack_control = stall_cmd = error_cmd = seen_sync = wrong_cmd = 0;
     freed_pages = pool_used = 0;
     next_physical = 0x201000u;
     *(uint32_t *)(registers_page + 0x0000u) = 1u;
@@ -78,6 +101,8 @@ static struct kira_smmu_platform platform(void)
     p.alloc_dma_pages = test_alloc_dma_pages;
     p.free_dma_pages = test_free_dma_pages;
     p.clean_cache = test_clean_cache;
+    p.read_barrier = test_sync_controller;
+    p.write_barrier = test_write_barrier;
     return p;
 }
 
@@ -137,6 +162,25 @@ int main(void)
           ((smmu.evtq_physical & 0x000fffffffffffe0ull) | 8ull));
     CHECK(*(uint32_t *)(registers_page + 0x10a8u) == 0u);
     CHECK(*(uint32_t *)(registers_page + 0x10acu) == 0u);
+
+    /* Control-register ACK alone is not a command-completion ACK. */
+    reset_test_platform();
+    p = platform(); model = &smmu; ack_control = stall_cmd = 1;
+    CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_TIMEOUT);
+    CHECK(!smmu.enabled && smmu.cmdq_failed && seen_sync == 0 && free_calls == 0);
+    CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_HARDWARE_ERROR);
+    CHECK(kira_smmu_v3_disable(&smmu, &p) == KIRA_SMMU_OK && !smmu.cmdq_failed);
+    stall_cmd = 0;
+    CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_OK && smmu.enabled && seen_sync == 1);
+    for (unsigned i = 0; i < 520; i++)
+        CHECK(kira_smmu_v3_sync(&smmu, &p) == KIRA_SMMU_OK);
+    CHECK(seen_sync == 521 && wrong_cmd == 0 && smmu.cmdq_producer == 9);
+    error_cmd = 1;
+    CHECK(kira_smmu_v3_sync(&smmu, &p) == KIRA_SMMU_HARDWARE_ERROR && smmu.cmdq_failed);
+    CHECK(kira_smmu_v3_sync(&smmu, &p) == KIRA_SMMU_HARDWARE_ERROR && free_calls == 0);
+    CHECK(kira_smmu_v3_disable(&smmu, &p) == KIRA_SMMU_OK && !smmu.enabled);
+    puts("arm_smmu: command ACK, ring wrap, stalled/error refusal and confirmed disable (PASS)");
 
     /* Hardware with a narrower SID field must not expose unreachable STEs. */
     reset_test_platform();

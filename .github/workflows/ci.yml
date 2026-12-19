@@ -403,6 +403,7 @@ jobs:
           python3 ci/arm64_vm.py ci-out/arm64 2>&1 | tee arm64.txt
           python3 ci/memory_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out mem-ci-out/arm64
           python3 ci/virtio_gpu_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out gpu-ci-out/arm64
+          bash tests/arm_smmu_vm_test.sh gpu-ci-out/smmu-queue
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -418,6 +419,11 @@ jobs:
         with:
           name: virtio-gpu-arm64
           path: gpu-ci-out/arm64/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smmu-command-arm64
+          path: gpu-ci-out/smmu-queue/serial.log
 
   vm:
     needs: [detect-changes, build]
