@@ -1209,11 +1209,12 @@ enumerate_only:
 
 /* Inventory only. Keep the IOMMU policy fail-closed until domains and
    acknowledgements are wired to KDRV. No SMMU register is touched here. */
-static void arm_smmu_inventory(const void* fdt) {
-    if (!fdt) return;
+static void arm_smmu_inventory(const void* fdt, const kbi_header_t* bootinfo, uint32_t bootinfo_size) {
+    if (!fdt || !bootinfo) return;
     int pci = fdt_find_compatible(fdt, -1, "pci-host-ecam-generic");
     if (pci < 0 || !fdt_prop(fdt, pci, "iommu-map", 0)) return;
     unsigned routes = 0;
+    int checked_provider = -1;
     for (int i = 0; i < pci_count(); i++) {
         const pci_dev_t* d = pci_get(i);
         uint16_t rid = (uint16_t)(((uint16_t)d->bus << 8) | ((uint16_t)d->dev << 3) | d->fn);
@@ -1224,7 +1225,22 @@ static void arm_smmu_inventory(const void* fdt) {
             kprintf("[KIRA SMMU] PCI stream routes unsupported or ambiguous; inventory discarded.\n");
             return;
         }
-        if (rc == 0) routes++;
+        if (rc == 0) {
+            if (checked_provider != target) {
+                uint64_t mmio, bytes;
+                const uint64_t dt_pa = bootinfo->fdt_phys;
+                const uint64_t dt_bytes = fdt_total_size(fdt);
+                if (checked_provider >= 0 || fdt_smmuv3_registers(fdt, target, &mmio, &bytes) ||
+                    kbi_boot_range_hits(bootinfo, bootinfo_size, mmio, bytes) != 0 ||
+                    !dt_pa || !dt_bytes || dt_bytes > UINT64_MAX - dt_pa ||
+                    (mmio < dt_pa + dt_bytes && dt_pa < mmio + bytes)) {
+                    kprintf("[KIRA SMMU] Controller resource conflicts with boot memory or is unknown; inventory discarded.\n");
+                    return;
+                }
+                checked_provider = target;
+            }
+            routes++;
+        }
     }
     kprintf("[KIRA SMMU] %u PCI function(s) have explicit stream routes; discovery only, no DMA authorization.\n",
             (uint64_t)routes);
@@ -1449,7 +1465,7 @@ void arm_main(uint64_t dtb, uint64_t entry_el) {
     kprintf("[KIRA ARM64] cores with a working timer interrupt: %u of %u (idle cores then switch their tick off)\n", (uint64_t)ticking, (uint64_t)started);
     clock_init(cnt_freq / 1000);
     arm_pci_init(fdt);
-    arm_smmu_inventory(fdt);
+    arm_smmu_inventory(fdt, bootinfo, bootinfo_size);
     rng_init();              /* генератор случайных чисел: RNDR, virtio-rng, времена прерываний */
     immune_init();
     watchdog_init();

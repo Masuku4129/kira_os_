@@ -140,6 +140,21 @@ const kbi_module_t* kbi_modules(const void* blob) {
         ? (const kbi_module_t*)((const uint8_t*)blob + h->modules_off) : 0;
 }
 
+int kbi_boot_range_hits(const void* blob, uint32_t available, uint64_t base, uint64_t length) {
+    if (!length || length > UINT64_MAX - base || kbi_validate(blob, available)) return -1;
+    const kbi_header_t* h = (const kbi_header_t*)blob;
+    if (!h->mmap_count) return -1;
+    if (overlaps(base, length, h->kernel_phys_base, h->kernel_size) ||
+        overlaps(base, length, h->fb_phys, h->fb_size)) return 1;
+    const kbi_mmap_entry_t* memory = kbi_mmap(blob);
+    for (uint32_t i = 0; i < h->mmap_count; i++)
+        if (overlaps(base, length, memory[i].base, memory[i].length)) return 1;
+    const kbi_module_t* modules = kbi_modules(blob);
+    for (uint32_t i = 0; i < h->modules_count; i++)
+        if (overlaps(base, length, modules[i].base, modules[i].length)) return 1;
+    return 0;
+}
+
 int kbi_cmdline_has(const void* blob, uint32_t available, const char* token) {
     if (!token || !*token || kbi_validate(blob, available) != 0) return 0;
     const kbi_header_t* h = (const kbi_header_t*)blob;

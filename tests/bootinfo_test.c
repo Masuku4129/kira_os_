@@ -22,6 +22,17 @@ int main(void) {
     init(b,&h,&m);
     CHECK(kbi_validate(b,sizeof b)==0);
     CHECK(kbi_mmap(b)==m);
+    CHECK(kbi_boot_range_hits(b,sizeof b,0x9e000,0x2000)==1);
+    CHECK(kbi_boot_range_hits(b,sizeof b,0x9f000,0x1000)==0);
+    CHECK(kbi_boot_range_hits(b,sizeof b,0x2ff000,0x2000)==1); /* kernel outside RAM entry */
+    CHECK(kbi_boot_range_hits(b,sizeof b,0x300000,0x1000)==0);
+    CHECK(kbi_boot_range_hits(b,sizeof(*h)-1,0x300000,0x1000)==-1);
+    CHECK(kbi_boot_range_hits(b,sizeof b,UINT64_MAX-0xfff,0x1000)==-1);
+    CHECK(kbi_boot_range_hits(b,sizeof b,0x300000,0)==-1);
+    h->mmap_count=0; h->mmap_off=0;
+    CHECK(kbi_validate(b,sizeof b)==0 && kbi_boot_range_hits(b,sizeof b,0x300000,0x1000)==-1);
+    init(b,&h,&m);
+
 
     CHECK(!kbi_cmdline_has(b, sizeof b, "kira.boot=console"));
     {
@@ -69,6 +80,9 @@ int main(void) {
     CHECK(kbi_validate(b,sizeof b)==-8);
     h->fb_size=4096ULL*480;
     CHECK(kbi_validate(b,sizeof b)==0);
+    CHECK(kbi_boot_range_hits(b,sizeof b,0xE0001000,0x1000)==1);
+    CHECK(kbi_boot_range_hits(b,sizeof b,0xDFFFF000,0x1000)==0);
+
     h->fb_pitch=1024; CHECK(kbi_validate(b,sizeof b)==-8); h->fb_pitch=4096;
     h->fb_blue_pos=15; h->fb_blue_size=8;
     CHECK(kbi_validate(b,sizeof b)==-8);
@@ -83,6 +97,10 @@ int main(void) {
     m2->base=0x80000; m2->length=0x1000; m2->type=KBI_MEM_RESERVED;
     CHECK(kbi_validate(b,sizeof b)==-11);
     m2->base=0x100000; CHECK(kbi_validate(b,sizeof b)==0);
+    m2->base=0x50000000;
+    CHECK(kbi_boot_range_hits(b,sizeof b,0x50000000,0x1000)==1);
+    CHECK(kbi_boot_range_hits(b,sizeof b,0x50001000,0x1000)==0);
+    m2->base=0x100000;
 
     /* Module table and its name live in disjoint blob ranges. */
     h->modules_off=sizeof(*h)+2*sizeof(*m);
@@ -93,6 +111,8 @@ int main(void) {
     mod->name_off=h->modules_off+sizeof(*mod); mod->name_len=5;
     memcpy(b+mod->name_off,"init",5);
     CHECK(kbi_validate(b,sizeof b)==0);
+    CHECK(kbi_boot_range_hits(b,sizeof b,0x3ff000,0x2000)==1);
+    CHECK(kbi_boot_range_hits(b,sizeof b,0x401000,0x1000)==0);
     mod->base=0x200000; CHECK(kbi_validate(b,sizeof b)==-12); mod->base=0x400000;
     mod->name_off=h->modules_off; CHECK(kbi_validate(b,sizeof b)==-12);
     mod->name_off=h->modules_off+sizeof(*mod);
