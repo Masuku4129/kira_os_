@@ -48,6 +48,14 @@ void fb_present(void) { presents_full++; }
 void fb_present_rect(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; presents_rect++; }
 void fb_frame_done(void) {}
 int virtio_gpu_probe(void) { return -1; }
+int virtio_gpu_mode_available(void) { return 0; } /* fixed firmware framebuffer fixture */
+int virtio_gpu_set_mode(unsigned w, unsigned h, uint64_t* phys, void** pixels) {
+    (void)w; (void)h; (void)phys; (void)pixels; return -1;
+}
+int fb_mode_prepare(fb_mode_plan_t* plan, uint32_t w, uint32_t h) { (void)plan; (void)w; (void)h; return -1; }
+void fb_mode_swap(fb_mode_plan_t* plan, uint64_t phys, void* pixels) { (void)plan; (void)phys; (void)pixels; }
+void fb_mode_discard(fb_mode_plan_t* plan) { (void)plan; }
+
 int platform_fb_probe(void) { return -1; }
 
 uint64_t pmm_alloc_contiguous(uint32_t pages) { return (uint64_t)(uintptr_t)aligned_alloc(4096, (size_t)pages * 4096); }

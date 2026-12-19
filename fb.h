@@ -19,6 +19,14 @@ int fb_init(unsigned long mbi_addr);
 /* Готовый кадровый буфер 32 бита 0x00RRGGBB в ОЗУ (virtio-gpu, ramfb): front - его адрес для ядра. flush - сообщить
    устройству изменённую область (0 - не нужно); зовётся один раз за кадр с охватом всех изменений (fb_frame_done). */
 int fb_attach_linear(uint64_t phys, void* front, uint32_t w, uint32_t h, uint32_t pitch, void (*flush)(int x, int y, int w, int h));
+
+/* Display-thread transaction for native 32-bit linear output. The pending
+   slot owns only its CPU back buffer; the driver owns the scanout pages. */
+typedef struct { fb_info_t info; void* front; } fb_mode_plan_t;
+int fb_mode_prepare(fb_mode_plan_t* plan, uint32_t w, uint32_t h);
+void fb_mode_swap(fb_mode_plan_t* plan, uint64_t phys, void* front_pixels);
+void fb_mode_discard(fb_mode_plan_t* plan);
+
 void fb_frame_done(void);
 int fb_available(void);
 const fb_info_t* fb_get_info(void);

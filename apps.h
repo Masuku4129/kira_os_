@@ -17,7 +17,7 @@
 #define APP_FILES_W 800
 #define APP_FILES_H 520
 #define APP_SET_W  520
-#define APP_SET_H  (538 + TH_BAR_H)
+#define APP_SET_H  (602 + TH_BAR_H)
 
 void app_mind_draw(surface_t* s, const mind_view_t* v, unsigned page);
 int  app_mind_hit(int x, int y);
@@ -41,6 +41,7 @@ typedef struct {
     uint32_t ram_mb;
     int scr_w, scr_h;
     int boot_console, boot_profile_status;
+    int live_modes, resolution_pending, resolution_status;
 } app_settings_t;
 void app_settings_draw(surface_t* s, const app_settings_t* st, int hover);
 int  app_settings_hit(int x, int y);

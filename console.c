@@ -594,6 +594,18 @@ static void cmd_bootmode(const char* a) {
                              "bootmode: desktop saved for the next boot\n");
 }
 
+static void cmd_screenmode(const char* a) {
+    while (*a == ' ' || *a == '\t') a++;
+    int action;
+    if (bootmode_arg(a, "1024x768")) action = DISPLAY_MODE_1024;
+    else if (bootmode_arg(a, "1280x800")) action = DISPLAY_MODE_1280;
+    else if (bootmode_arg(a, "keep")) action = DISPLAY_MODE_KEEP;
+    else if (bootmode_arg(a, "revert")) action = DISPLAY_MODE_REVERT;
+    else { uart_print("screenmode: use 1024x768 | 1280x800 | keep | revert\n"); return; }
+    uart_print(display_request_mode(action) == 0 ? "screenmode: queued\n" :
+                                                  "screenmode: this display does not support live modes\n");
+}
+
 static int word_eq(const char* a, const char* w) {
     while (*w && *a == *w) { a++; w++; }
     return !*w && (!*a || *a == ' ');
@@ -712,6 +724,7 @@ static const cmd_t cmds[] = {
     { "poweroff",  0,   "выключить машину (опыт и диски сохраняются; ACPI S5 / PSCI)", cmd_poweroff },
     { "reboot",    0,   "перезагрузить машину (опыт и диски сохраняются)", cmd_reboot },
     { "bootmode",  0,   "профиль следующей загрузки: bootmode console | desktop", cmd_bootmode },
+    { "screenmode",0,   "разрешение на VirtIO: screenmode 1024x768 | 1280x800 | keep | revert", cmd_screenmode },
     { "wasm",      0,   "wasm /путь.wasm: программа WebAssembly (один файл для x86-64 и ARM64; модули в /wasm)", cmd_wasm },
     { "view",      0,   "view /путь: просмотр файла (текст, PNG, BMP, PPM, двоичный) - как двойной щелчок в Проводнике", cmd_view },
     { "paint",     'b', "приложение Ring 3: холст (мышь, клавиши 1-8, c - очистить)", cmd_paint },

@@ -403,6 +403,7 @@ jobs:
           python3 ci/arm64_vm.py ci-out/arm64 2>&1 | tee arm64.txt
           python3 ci/memory_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out mem-ci-out/arm64
           python3 ci/boot_profile_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out bootprofile-ci-out/arm64
+          python3 ci/virtio_gpu_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out displaymode-ci-out/arm64 --runtime-mode
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -418,6 +419,11 @@ jobs:
         with:
           name: boot-profile-arm64
           path: bootprofile-ci-out/arm64/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: display-mode-arm64
+          path: displaymode-ci-out/arm64/
 
   vm:
     needs: [detect-changes, build]
@@ -486,6 +492,9 @@ jobs:
       - name: Persist and recover the desktop/console boot profile
         if: matrix.shard == 0
         run: python3 ci/boot_profile_vm.py --arch x86 --image kira.iso --disk kira.disk --out bootprofile-ci-out/x86
+      - name: Change and revert actual VirtIO resolution
+        if: matrix.shard == 0
+        run: python3 ci/virtio_gpu_vm.py --arch x86 --image kira.iso --disk kira.disk --out displaymode-ci-out/x86 --runtime-mode
       - uses: actions/upload-artifact@v4
         if: always() && matrix.shard == 0
         with:
@@ -496,6 +505,11 @@ jobs:
         with:
           name: boot-profile-x86
           path: bootprofile-ci-out/x86/
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.shard == 0
+        with:
+          name: display-mode-x86
+          path: displaymode-ci-out/x86/
       - uses: actions/upload-artifact@v4
         if: always()
         with:

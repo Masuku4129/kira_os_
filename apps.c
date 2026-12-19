@@ -861,6 +861,7 @@ static const seg_t segs[] = {
     { 3, "выкл", 40 }, { 3, "вкл", 41 },
     { 4, "выкл", 50 }, { 4, "важные", 51 }, { 4, "все", 52 },
     { 5, "Рабочий стол", 60 }, { 5, "Консоль", 61 },
+    { 6, "1024×768", 70 }, { 6, "1280×800", 71 },
 };
 #define NSEG ((int)(sizeof segs / sizeof segs[0]))
 #define SET_ROW_Y(r) (12 + (r) * 64)
@@ -894,20 +895,27 @@ static int seg_on(const app_settings_t* st, int code) {
     if (code == 32 || code == 33) return st->rtc_local == code - 32;
     if (code >= 50 && code <= 52) return st->notify == code - 50;
     if (code == 60 || code == 61) return st->boot_console == code - 60;
+    if (code == 70 || code == 71) return !st->resolution_pending &&
+        st->scr_w == (code == 70 ? 1024 : 1280) && st->scr_h == (code == 70 ? 768 : 800);
     return 0;
 }
 
 void app_settings_draw(surface_t* s, const app_settings_t* st, int hover) {
     gfx_fill(s, TH_CONTENT);
-    static const char* const title[6] = { "Разум", "Анимация фона", "Часовой пояс", "Телеметрия",
-                                          "Уведомления Разума", "Следующая загрузка" };
-    const char* const hint[6] = { "наблюдать или управлять системой", "авто - решает Разум",
+    static const char* const title[7] = { "Разум", "Анимация фона", "Часовой пояс", "Телеметрия",
+                                          "Уведомления Разума", "Следующая загрузка", "Разрешение экрана" };
+    const char* const hint[7] = { "наблюдать или управлять системой", "авто - решает Разум",
                                  "часы ПК: UTC / местное", "замеры Разума в журнал раз в секунду",
                                  "важные - угрозы и остановки; всё остаётся в журнале",
                                  st->boot_profile_status < 0 ? "не удалось сохранить" :
-                                 st->boot_profile_status > 0 ? "сохранено для перезагрузки" : "вступит в силу после перезагрузки" };
-    static const uint32_t acc[6] = { TH_PURPLE, TH_CYAN, TH_GREEN, TH_AMBER, TH_BLUE, TH_CYAN };
-    for (int r = 0; r < 6; r++) {
+                                 st->boot_profile_status > 0 ? "профиль сохранён" : "после перезапуска",
+                                 st->resolution_pending ? "подтвердите: откат через 15 секунд" :
+                                 st->resolution_status < 0 ? "смена режима не подтверждена" :
+                                 st->resolution_status == 2 ? "предыдущий режим восстановлен" :
+                                 st->resolution_status == 1 ? "новый режим подтверждён" :
+                                 st->live_modes ? "изменяется без перезагрузки" : "режим задаёт прошивка или драйвер" };
+    static const uint32_t acc[7] = { TH_PURPLE, TH_CYAN, TH_GREEN, TH_AMBER, TH_BLUE, TH_CYAN, TH_BLUE };
+    for (int r = 0; r < 7; r++) {
         int y = SET_ROW_Y(r);
         card(s, 10, y, 500, 58, 0, 0);
         gfx_rect(s, 22, y + 14, 3, 30, acc[r]);
@@ -924,14 +932,18 @@ void app_settings_draw(surface_t* s, const app_settings_t* st, int hover) {
             gfx_text(s, x + w / 2 - gfx_text_width(t) / 2, y + 7, t, TH_TEXT, -1);
             continue;
         }
+        int is_mode = segs[i].code == 70 || segs[i].code == 71;
+        if (is_mode && !st->live_modes && !st->resolution_pending) continue;
         int on = seg_on(st, segs[i].code), hv = hover == segs[i].code;
+        const char* label = is_mode && st->resolution_pending ?
+                            (segs[i].code == 70 ? "Оставить" : "Вернуть") : segs[i].label;
         uint32_t a = acc[segs[i].row];
         ui_round_rect(s, x, y, w, h, 8, on ? ui_mix(CARD, a, 70) : hv ? ui_mix(CARD, a, 30) : TRACK, 255);
         ui_round_frame(s, x, y, w, h, 8, on ? a : hv ? ui_mix(CARD_EDGE, a, 120) : CARD_EDGE, 255);
-        gfx_text(s, x + w / 2 - gfx_text_width(segs[i].label) / 2, y + 7, segs[i].label, on ? TH_TEXT : TH_TEXT_DIM, -1);
+        gfx_text(s, x + w / 2 - gfx_text_width(label) / 2, y + 7, label, on ? TH_TEXT : TH_TEXT_DIM, -1);
     }
     /* о системе */
-    int y = SET_ROW_Y(6);
+    int y = SET_ROW_Y(7);
     card(s, 10, y, 500, 132, "СИСТЕМА", TH_BLUE);
     char t[96], a[24]; int p;
     p = cat(t, 0, "ядер "); p = cat_u(t, p, (uint64_t)st->cores); p = cat(t, p, " · память "); app_fmt_kb(a, (uint64_t)st->ram_mb * 1024); cat(t, p, a);

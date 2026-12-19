@@ -11,7 +11,8 @@ static int notes, last_id, last_vis, launches, last_launch, tabs_hit, last_tab;
 static int in_n, in_id, in_type, in_x, in_y, in_b;
 static void inp(int id, int type, int x, int y, unsigned b) { in_n++; in_id = id; in_type = type; in_x = x; in_y = y; in_b = (int)b; }
 static uint64_t released_bytes;
-static void* al(uint64_t n) { return calloc(1, (size_t)n); }
+static int reject_alloc;
+static void* al(uint64_t n) { return reject_alloc ? NULL : calloc(1, (size_t)n); }
 static void rel(void* p, uint64_t n) { if (p) { released_bytes += n; free(p); } }
 static void nt(int id, int v) { notes++; last_id = id; last_vis = v; }
 static void lc(int i) { launches++; last_launch = i; }
@@ -141,6 +142,74 @@ static void responsive_topbar(void) {
         }
         free(sc.px);
     }
+}
+
+/* Mode preview preflights storage and swaps, with no allocation on rollback. */
+static void screen_switch(void) {
+    surface_t large = { calloc(1280u * 900, 4), 1280, 900, 1280 };
+    surface_t small = { calloc(800u * 600, 4), 800, 600, 800 };
+    surface_t active = large;  /* fb_surface() may retain its address across a mode change */
+    static const uint8_t paper[] = { 'K','W','P','1', 2,0,0,0, 2,0,0,0,
+                                    17,34,51, 17,34,51, 17,34,51, 17,34,51 };
+    const wm_ops_t o = { al, nt, inp, lc, rz, tb, 0, rel };
+    CHECK(large.px && small.px);
+    wm_init(&active, &o);
+    CHECK(wm_wallpaper_apply(paper, sizeof paper) == 0);
+    uint32_t* external = calloc(1050u * 535u, sizeof *external);
+    CHECK(external);
+    int a = wm_create_user("switch-a", 950, 680, 1050, 535, external);
+    int b = wm_create("switch-b", 1050, 760, 120, 80, WM_CLOSABLE);
+    CHECK(a >= 0 && b >= 0 && wm_top() == b);
+    uint32_t* owned = wm_content(b)->px;
+    external[10] = 0xff8274u; owned[10] = 0x8899aau;
+    const int initial_zoom = wm_zoom_percent(a);
+    move_to(1279, 899, 0);
+    frame();
+
+    uint64_t freed = released_bytes;
+    wm_screen_plan_t plan = { 0 };
+    CHECK(wm_screen_prepare(&plan, 319, 720) < 0 && !plan.background);
+    CHECK(wm_screen_prepare(&plan, 1280, 4097) < 0 && !plan.background);
+    reject_alloc = 1;
+    CHECK(wm_screen_prepare(&plan, small.w, small.h) < 0 && !plan.background);
+    CHECK(wm_top() == b && wm_content(a)->px == external && released_bytes == freed);
+    reject_alloc = 0;
+    CHECK(wm_screen_prepare(&plan, small.w, small.h) == 0 && plan.wallpaper);
+    CHECK(wm_screen_prepare_wallpaper(&plan, paper, sizeof paper - 1) < 0);
+    CHECK(wm_screen_prepare_wallpaper(&plan, paper, sizeof paper) == 0);
+    wm_screen_cancel(&plan);
+    CHECK(!plan.background && !plan.w && released_bytes - freed == 800u * 600 * 4);
+    freed = released_bytes;
+
+    CHECK(wm_screen_prepare(&plan, small.w, small.h) == 0);
+    reject_alloc = 1;
+    active = small;
+    wm_screen_commit(&plan, &active);
+    CHECK(plan.w == large.w && plan.h == large.h && plan.wallpaper);
+    CHECK(wm_top() == b && wm_visible(a) && wm_visible(b) && wm_zoom_percent(a) < initial_zoom);
+    CHECK(wm_content(a)->px == external && external[10] == 0xff8274u);
+    CHECK(wm_content(b)->px == owned && owned[10] == 0x8899aau);
+    CHECK(released_bytes == freed); /* keep previous background during preview */
+    int x, y, w, h;
+    CHECK(wm_window_pos(b, &x, &y) == 0 && x > 0 && x + 120 + 2 * WM_PAD <= small.w);
+    CHECK(y >= WM_HEAD && y + 80 + WM_HEAD + WM_PAD <= small.h);
+    wm_cursor(&x, &y);
+    CHECK(x == small.w - 1 && y == small.h - 1);
+    CHECK(wm_compose(&x, &y, &w, &h) && x == 0 && y == 0 && w == small.w && h == small.h);
+    CHECK(px(&small, small.w - 1, 100) == 0x112233u);
+
+    /* Mode rollback succeeds even while allocations are forced to fail. */
+    active = large;
+    wm_screen_commit(&plan, &active);
+    CHECK(plan.w == small.w && plan.h == small.h && plan.wallpaper);
+    CHECK(wm_top() == b && wm_content(a)->px == external && wm_content(b)->px == owned);
+    CHECK(wm_compose(&x, &y, &w, &h) && x == 0 && y == 0 && w == large.w && h == large.h);
+    wm_screen_cancel(&plan);
+    CHECK(released_bytes - freed == 800u * 600 * 4);
+    reject_alloc = 0;
+    wm_destroy(b); wm_destroy(a);
+    free(external); free(large.px); free(small.px);
+    puts("wm: screen preflight, preservation, full redraw and allocation-free rollback passed");
 }
 
 int main(void) {
@@ -550,6 +619,7 @@ int main(void) {
 
     dock_states();
     responsive_topbar();
+    screen_switch();
     printf("wm: shell top bar (responsive tabs and fitted app windows at 640x480, 800x600, 1024x768, 1280x720, 1920x1080; clock and meters), side launcher, traffic-light buttons, z-order, damage, drag, "
            "fullscreen, pinned, app and kernel input, zoom, owner resize, live background, culling = full redraw, dock states / cycling / compression passed\n");
     return 0;

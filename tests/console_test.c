@@ -85,6 +85,7 @@ void audiocmd_record(const char* a) { (void)a; }
 void audiocmd_sound(const char* a) { (void)a; }
 void audiocmd_beep(const char* a) { (void)a; }
 int blk_flush_all(void) { block_flush_calls++; return failed_block; }
+int display_request_mode(int action) { (void)action; return -1; }
 static char stored_boot_mode;
 static int boot_write_error;
 int64_t vfs_read(const char* path, uint64_t off, void* buf, size_t len) {

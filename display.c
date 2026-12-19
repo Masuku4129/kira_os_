@@ -80,6 +80,10 @@ static int set_hover = -1, files_drop = -1;
 static unsigned mind_page, mind_btn;
 static unsigned files_btn, set_btn;
 static int set_boot_notice;
+static int resolution_request, resolution_status;
+static uint64_t resolution_deadline;
+static fb_mode_plan_t resolution_fb;
+static wm_screen_plan_t resolution_wm;
 static char files_status[96];
 static uint64_t files_click_ns; static int files_click_panel = -1, files_click_row = -1;
 static struct { int on, panel, row, x, y; } drag;       /* файл тащат мышью на другую панель */
@@ -135,6 +139,8 @@ static void settings_state(app_settings_t* s) {
     s->cores = (int)sched_cpu_count(); s->ram_mb = (uint32_t)(pmm_get_total_memory_kb() / 1024);
     s->scr_w = scr->w; s->scr_h = scr->h; s->notify = notify_mode;
     s->boot_console = console_saved_boot_profile(); s->boot_profile_status = set_boot_notice;
+    s->live_modes = virtio_gpu_mode_available();
+    s->resolution_pending = resolution_deadline != 0; s->resolution_status = resolution_status;
 }
 
 static void draw_settings(void) {
@@ -298,6 +304,9 @@ static void on_input(int id, int type, int x, int y, unsigned buttons) {
             else if (h == 40 || h == 41) mind_sys_set_telemetry(h - 40);
             else if (h >= 50 && h <= 52) notify_mode = h - 50;
             else if (h == 60 || h == 61) set_boot_notice = console_set_boot_profile(h - 60) == 0 ? 1 : -1;
+            else if ((h == 70 || h == 71) && (resolution_deadline || virtio_gpu_mode_available()))
+                (void)display_request_mode(resolution_deadline ?
+                    (h == 70 ? DISPLAY_MODE_KEEP : DISPLAY_MODE_REVERT) : h);
         }
         if (h != set_hover || press) { set_hover = h; draw_settings(); }
         return;
@@ -589,6 +598,66 @@ static void governor(uint64_t now) {
     framegov_second(&gov, (uint32_t)df, (uint32_t)dl, fx_req);
 }
 
+/* Only the display thread calls this, after input and before dispatching
+   new composition jobs. Prepared old buffers make the rollback allocation-free. */
+int display_request_mode(int action) {
+    if (action < DISPLAY_MODE_1024 || action > DISPLAY_MODE_REVERT || !virtio_gpu_mode_available()) return -1;
+    __atomic_store_n(&resolution_request, action, __ATOMIC_RELEASE);
+    return 0;
+}
+
+static void resolution_tick(uint64_t now) {
+    int requested = __atomic_exchange_n(&resolution_request, 0, __ATOMIC_ACQ_REL);
+    if (resolution_deadline) {
+        if (requested == DISPLAY_MODE_KEEP && now && now < resolution_deadline) {
+            fb_mode_discard(&resolution_fb);
+            wm_screen_cancel(&resolution_wm);
+            resolution_deadline = 0;
+            resolution_status = 1;
+            draw_settings();
+            uart_print("[KIRA DISPLAY] Resolution confirmed.\n");
+        } else if (requested == DISPLAY_MODE_REVERT || (now && now >= resolution_deadline)) {
+            uint64_t phys;
+            void* pixels;
+            int rc = virtio_gpu_set_mode(resolution_fb.info.width, resolution_fb.info.height, &phys, &pixels);
+            if (!rc) {
+                fb_mode_swap(&resolution_fb, phys, pixels);
+                wm_screen_commit(&resolution_wm, fb_surface());
+            }
+            fb_mode_discard(&resolution_fb); /* CPU-owned only; GPU retains both DMA slots */
+            wm_screen_cancel(&resolution_wm);
+            resolution_deadline = 0;
+            resolution_status = rc ? -1 : 2;
+            draw_settings();
+            uart_print(rc ? "[KIRA DISPLAY] Previous resolution not acknowledged; use serial or reboot.\n" :
+                            "[KIRA DISPLAY] Previous resolution restored.\n");
+        }
+        return;
+    }
+    if (!now || (requested != DISPLAY_MODE_1024 && requested != DISPLAY_MODE_1280)) return;
+    uint32_t w = requested == DISPLAY_MODE_1024 ? 1024 : 1280, h = requested == DISPLAY_MODE_1024 ? 768 : 800;
+    const fb_info_t* old = fb_get_info();
+    if (old->width == w && old->height == h) return;
+    if (fb_mode_prepare(&resolution_fb, w, h) != 0 || wm_screen_prepare(&resolution_wm, (int)w, (int)h) != 0)
+        goto reject;
+    uint64_t phys;
+    void* pixels;
+    if (virtio_gpu_set_mode(w, h, &phys, &pixels) != 0) goto reject;
+    fb_mode_swap(&resolution_fb, phys, pixels);
+    wm_screen_commit(&resolution_wm, fb_surface());
+    resolution_deadline = clock_ns() + 15000000000ULL;
+    resolution_status = 0;
+    draw_settings();
+    uart_print("[KIRA DISPLAY] Resolution preview "); uart_print_dec(w); uart_print("x"); uart_print_dec(h); uart_print(".\n");
+    return;
+reject:
+    fb_mode_discard(&resolution_fb);
+    wm_screen_cancel(&resolution_wm);
+    resolution_status = -1;
+    draw_settings();
+    uart_print("[KIRA DISPLAY] Resolution preview could not be applied.\n");
+}
+
 /* ---------------- цикл ---------------- */
 
 static void display_main(void* arg) {
@@ -644,6 +713,8 @@ static void display_main(void* arg) {
             if (me.abs) wm_mouse_abs(me.ax, me.ay, me.buttons); /* планшет/сенсор: абсолютная точка экрана */
             else wm_mouse(me.dx, me.dy, me.buttons);
         }
+
+        resolution_tick(clock_ns());
 
         int y0 = 0, y1 = 0;
         unsigned n = fbcon_update(&y0, &y1);
