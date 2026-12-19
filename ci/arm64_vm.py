@@ -205,7 +205,9 @@ SC = [
                ("umount usb0", [])]),
     dict(name="arm64-power", m="virt,gic-version=3", cpu="cortex-a72", smp=2, mem="512M", disk="virtio-blk-pci",
          must=[r"Processors online: 2 of 2"],
-         cmds=[("write /reboot.txt kira-before-reboot", []),
+         # Keep the first guest alive long enough for an architectural counter that
+         # survives SYSTEM_RESET to exceed the software watchdog's timeout.
+         cmds=[("write /reboot.txt kira-before-reboot", []), ("@sleep 8", []),
                ("reboot", [r"\[KIRA PSCI\] rebooting \(SYSTEM_RESET\)", READY]), ("@sleep 2", []),
                ("cat /reboot.txt", [r"kira-before-reboot"]),
                ("@exit poweroff", [r"\[KIRA PSCI\] powering off \(SYSTEM_OFF\)"])]),

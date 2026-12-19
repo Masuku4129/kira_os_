@@ -1313,7 +1313,8 @@ void arm_main(uint64_t dtb, uint64_t entry_el) {
     const uint8_t* irq = tn >= 0 ? (const uint8_t*)fdt_prop(fdt, tn, "interrupts", &ilen) : 0;
     timer_intid = (irq && ilen >= 36) ? 16 + fdt_u32(irq + 24 + 4) : 27;
     cnt_freq = SYSREG_R(cntfrq_el0);
-    tick_cycles = cnt_freq / TIMER_HZ;
+    const uint64_t timer_period = cnt_freq / TIMER_HZ;
+    if (!timer_period) kernel_panic("invalid ARM generic timer frequency");
     kprintf("[KIRA ARM64] interrupt controller GICv%u: distributor %x, %s %x; generic timer %u Hz, virtual timer INTID %u\n",
             (uint64_t)(gic_v3 ? 3 : 2), gicd, gic_v3 ? "redistributors" : "CPU interface", gic_v3 ? gicr_base : gicc, cnt_freq, (uint64_t)timer_intid);
 
@@ -1379,7 +1380,10 @@ void arm_main(uint64_t dtb, uint64_t entry_el) {
     cpus[me].gic_ok = gic_cpu_init() == 0;
     cpus[me].gic_mask = gic_mask_me;
     if (gic_v3 && its_init(fdt) != 0) kprintf("[KIRA GIC] no usable ITS: PCI devices stay on polling\n");
+    /* Boot-time callers must see zero ticks until an origin exists. Firmware
+       may leave the architectural counter running across SYSTEM_RESET. */
     anchor_cnt = now_cnt();
+    tick_cycles = timer_period;
     sched_up = 1;
     timer_start();
     cpus[me].online = 1;

@@ -15,9 +15,11 @@
 #define WATCHDOG_TIMEOUT_LIMIT (5 * TIMER_HZ)
 
 static volatile uint64_t last_feed_tick;
+static unsigned watchdog_armed;
 
 void watchdog_init(void) {
     __atomic_store_n(&last_feed_tick, timer_get_ticks(), __ATOMIC_RELEASE);
+    __atomic_store_n(&watchdog_armed, 1, __ATOMIC_RELEASE);
     uart_print("[KIRA WATCHDOG] Software watchdog armed (5 s timeout, fed by main loop, checked by every core).\n");
 }
 
@@ -37,6 +39,7 @@ uint64_t watchdog_stall_where[WD_TRACE];                    /* где заста
 uint32_t watchdog_stall_cpu;
 
 void watchdog_check(void) {
+    if (!__atomic_load_n(&watchdog_armed, __ATOMIC_ACQUIRE)) return;
     uint64_t now = timer_get_ticks();
     uint64_t prev = __atomic_load_n(&last_check_tick, __ATOMIC_ACQUIRE);
     while (now > prev && !__atomic_compare_exchange_n(&last_check_tick, &prev, now, 1, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) { }
