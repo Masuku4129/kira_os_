@@ -25,12 +25,13 @@ void app_monitor_draw(surface_t* s, const mind_view_t* v, uint32_t threads);
 
 /* Проводник: две панели. Что под мышью: строка панели, пустое место панели, полоса прокрутки (row -1/0/1 - выше/на/ниже
    бегунка), путь, кнопки шапки, ячейка подсказки клавиш F1..F9 (row 0..8). */
-enum { APP_HIT_NONE, APP_HIT_ROW, APP_HIT_PANEL, APP_HIT_SCROLL, APP_HIT_REFRESH, APP_HIT_HIDDEN, APP_HIT_KEY };
+enum { APP_HIT_NONE, APP_HIT_ROW, APP_HIT_PANEL, APP_HIT_SCROLL, APP_HIT_REFRESH, APP_HIT_HIDDEN, APP_HIT_KEY, APP_HIT_LAYOUT, APP_HIT_PLACE };
 typedef struct { int kind, panel, row; } app_hit_t;
 /* hover - что под мышью (или 0); drop_panel - над какой панелью тащат файл (или -1); status - итог запуска программы
    (строка состояния, если нет сообщения менеджера) или 0; pinned - программа под курсором уже в быстром доступе. */
-void app_files_draw(surface_t* s, const exp_view_t* e, const app_hit_t* hover, int drop_panel, const char* status, int pinned);
-int  app_files_hit(const exp_view_t* e, int x, int y, app_hit_t* h);   /* возвращает h->kind */
+void app_files_draw(surface_t* s, const exp_view_t* e, const app_hit_t* hover, int drop_panel, const char* status, int pinned, int grid);
+int  app_files_hit(const exp_view_t* e, int x, int y, int grid, app_hit_t* h);
+const char* app_files_place(int index);   /* возвращает h->kind */
 
 /* Настройки. Коды элементов: 10+режим (0 наблюдает, 1 действует), 20+анимация (0..3, 4 - авто),
    30 - пояс минус, 31 - пояс плюс, 40+телеметрия (0/1), 50+уведомления Разума (0 выкл, 1 важные, 2 все). */

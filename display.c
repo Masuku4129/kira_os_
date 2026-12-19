@@ -69,6 +69,7 @@ static struct {
 /* снимки данных для приложений */
 static mind_view_t mv;
 static exp_view_t ev;
+static int files_grid;
 static uint32_t mv_ver = ~0u, ev_ver = ~0u;
 static uint32_t mind_notice_seq = ~0u;
 static int notify_mode = 1;                          /* уведомления Разума: 0 выкл, 1 важные, 2 все (журнал Mind ведётся всегда) */
@@ -122,7 +123,7 @@ static int cur_prog_pinned(void);
 
 static void draw_files(void) {
     if (!wm_visible(w_files)) return;
-    app_files_draw(wm_content(w_files), &ev, &files_hover, files_drop, files_status, cur_prog_pinned());
+    app_files_draw(wm_content(w_files), &ev, &files_hover, files_drop, files_status, cur_prog_pinned(), files_grid);
     wm_invalidate(w_files);
 }
 
@@ -235,7 +236,7 @@ static void files_act(void) {
 
 static void on_input(int id, int type, int x, int y, unsigned buttons) {
     if (id == w_files) {
-        app_hit_t h; app_files_hit(&ev, x, y, &h);
+        app_hit_t h; app_files_hit(&ev, x, y, files_grid, &h);
         int press = type == 4 && (buttons & 1) && !(files_btn & 1);
         int release = type == 4 && !(buttons & 1) && (files_btn & 1);
         int old_drop = files_drop, drop = -1;
@@ -252,11 +253,17 @@ static void on_input(int id, int type, int x, int y, unsigned buttons) {
                 int dbl = h.panel == files_click_panel && h.row == files_click_row && now - files_click_ns < 450000000ULL;
                 explorer_mouse(dbl ? FM_MOUSE_DOUBLE : FM_MOUSE_CLICK, h.panel, h.row);
                 files_click_panel = dbl ? -1 : h.panel; files_click_row = h.row; files_click_ns = now;
-                drag.on = !dbl; drag.panel = h.panel; drag.row = h.row; drag.x = x; drag.y = y;
+                drag.on = !dbl && !files_grid; drag.panel = h.panel; drag.row = h.row; drag.x = x; drag.y = y;
             } else if (h.kind == APP_HIT_PANEL) explorer_mouse(FM_MOUSE_CLICK, h.panel, -1);
             else if (h.kind == APP_HIT_SCROLL) explorer_page(h.panel, h.row < 0 ? -1 : 1);
             else if (h.kind == APP_HIT_REFRESH) explorer_refresh();
             else if (h.kind == APP_HIT_HIDDEN) explorer_key(KEY_F9, 0);
+            else if (h.kind == APP_HIT_LAYOUT) { files_grid = !files_grid; files_click_panel = -1; drag.on = 0; }
+            else if (h.kind == APP_HIT_PLACE) {
+                const char* place = app_files_place(h.row);
+                if (place) explorer_goto(h.panel, place);
+                files_click_panel = -1;
+            }
             else if (h.kind == APP_HIT_KEY) explorer_key(KEY_F1 + h.row, 0);
         }
         if (release) {
@@ -681,16 +688,17 @@ static void wm_release(void* ptr, uint64_t bytes) {
         (void)pmm_free_contiguous((uint64_t)(uintptr_t)ptr, (uint32_t)pages);
 }
 
-static void load_wallpaper(void) {
+static int load_wallpaper(void) {
     const char* path = "/etc/wallpaper.kwp";
     kfs_stat_t st;
     if (vfs_stat(path, &st) != 0 || st.type != KFS_FILE || st.size < 12 ||
-        st.size > WALLPAPER_MAX_BYTES) return;
+        st.size > WALLPAPER_MAX_BYTES) return 0;
     uint8_t* buf = wm_alloc(st.size);
-    if (!buf) return;
-    if (vfs_read(path, 0, buf, (size_t)st.size) == (int64_t)st.size)
-        (void)wm_wallpaper_apply(buf, (size_t)st.size);
+    if (!buf) return 0;
+    const int loaded = vfs_read(path, 0, buf, (size_t)st.size) == (int64_t)st.size &&
+                       wm_wallpaper_apply(buf, (size_t)st.size) == 0;
     wm_release(buf, st.size);
+    return loaded;
 }
 
 int display_init(unsigned long mbi) {
@@ -702,7 +710,7 @@ int display_init(unsigned long mbi) {
     if (rc != 0) return rc;
     wm_ops_t ops = { wm_alloc, on_visibility, on_input, on_launch, on_resize, on_tab, on_side_alt, wm_release };
     wm_init(fb_surface(), &ops);
-    load_wallpaper();
+    files_grid = load_wallpaper();
     surface_t* fbs = fb_surface();
     w_con = wm_create_ex("Терминал", WM_AUTO, WM_AUTO, CON_W, CON_H, WM_RESIZABLE, fbs->w, fbs->h);   // можно растянуть до размера экрана
     if (w_con < 0) { uart_print("[KIRA DISPLAY] cannot allocate window surfaces.\n"); return -7; }

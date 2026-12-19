@@ -382,6 +382,15 @@ int main(int argc, char** argv) {
     const int RX0 = 70, RX1 = 70 + 395 - 10, RY = 38 + 46 + 9, KY = 520 - 12;
     CHECK(!strcmp(e.fm.p[0].path, "/") && !strcmp(e.fm.p[1].path, "/data") && e.fm.p[0].n == 5 && e.fm.p[0].hidden == 1);   /* var скрыт, bin виден (список приложений) */
     CHECK(!strcmp(e.fm.p[0].e[0].name, "bin") && !strcmp(e.fm.p[0].e[1].name, "data") && e.fm.p[0].e[1].dir && !strcmp(e.fm.p[0].e[2].name, "wasm"));
+    if (getenv("KIRA_HOST_WALLPAPER")) {
+        save_shot("files-grid.ppm");
+        click_in(w_files, 312, 120); click_in(w_files, 312, 120); run(3);
+        explorer_view(&e); CHECK(!strcmp(e.fm.p[0].path, "/data"));
+        save_shot("files-grid-data.ppm");
+        click_in(w_files, 75, 96); run(3);
+        explorer_view(&e); CHECK(!strcmp(e.fm.p[0].path, "/"));
+        click_in(w_files, 496, 17); run(2);     /* Dual-pane mode retains drag, copy and the keyboard commands. */
+    }
     save_shot("files-open.ppm");
     click_in(w_files, RX0, RY + 18 * 2); run(1);                              /* щелчок: курсор на wasm */
     explorer_view(&e); CHECK(e.fm.active == 0 && e.fm.p[0].cur == 2);
