@@ -50,6 +50,7 @@ static int last_fs = -1, last_pill;
 static int cascade;
 static uint32_t* bg;
 static surface_t bgs;
+static int image_background;
 static char clock_date[48], clock_hm[8];
 static uint8_t m_busy[64];
 static int m_cores, m_mem = -1, m_health = -1;
@@ -155,7 +156,17 @@ static int side_panel_h(void) { return scr->h - WM_TOP_H - 20; }
 #define SEP_GAP 14                 /* черта между закреплёнными и идущими */
 #define TILE_MIN 26                /* наименьшая плитка, когда значков много */
 #define GAP_MIN 5
+#define DOCK_ZONE 170
 static int side_ts = TILE, side_gap = TILE_GAP;     /* текущая плитка и промежуток: сжимаются, если значки не помещаются */
+
+static int bottom_dock(void) { return image_background && scr->w >= 640; }
+static int workspace_bottom(void) { return scr->h - (bottom_dock() ? TILE + 24 : 0); }
+
+static int dock_count(void) {
+    int n = 0;
+    for (int i = 0; i < side_n; i++) if (!side[i].bottom) n++;
+    return n;
+}
 
 static int side_has_sep(void) {
     int pin = 0, tmp = 0;
@@ -165,18 +176,19 @@ static int side_has_sep(void) {
 
 /* Подбор размера плитки: от 44 вниз до TILE_MIN, пока все значки не поместятся по высоте панели. */
 static void side_layout(void) {
-    int avail = side_panel_h() - 24 - (side_has_sep() ? SEP_GAP : 0);
+    int avail = (bottom_dock() ? scr->w - 2 * WM_SIDE_W : side_panel_h()) - 24 - (side_has_sep() ? SEP_GAP : 0);
+    int n = bottom_dock() ? dock_count() : side_n;
     side_ts = TILE; side_gap = TILE_GAP;
     for (int ts = TILE; ts >= TILE_MIN; ts--) {
         int gap = ts * TILE_GAP / TILE; if (gap < GAP_MIN) gap = GAP_MIN;
         side_ts = ts; side_gap = gap;
-        if (side_n * ts + (side_n > 0 ? side_n - 1 : 0) * gap <= avail) break;
+        if (n * ts + (n > 0 ? n - 1 : 0) * gap <= avail) break;
     }
 }
 
 int wm_side_capacity(void) {
     if (!scr) return 0;
-    int avail = side_panel_h() - 24 - SEP_GAP;
+    int avail = (bottom_dock() ? scr->w - 2 * WM_SIDE_W : side_panel_h()) - 24 - SEP_GAP;
     int n = (avail + GAP_MIN) / (TILE_MIN + GAP_MIN);
     return n > WM_SIDE_MAX ? WM_SIDE_MAX : n;
 }
@@ -186,6 +198,7 @@ static int side_item_y(int i) {
     int top = WM_TOP_H + 10 + 12;
     int pitch = side_ts + side_gap;
     if (!side[i].bottom) {
+        if (bottom_dock()) return scr->h - side_ts - 17;
         int k = 0, sep = 0;
         for (int j = 0; j < i; j++) if (!side[j].bottom) k++;
         if (side[i].temp) for (int j = 0; j < i; j++) if (!side[j].bottom && !side[j].temp) { sep = 1; break; }
@@ -195,14 +208,34 @@ static int side_item_y(int i) {
     return WM_TOP_H + 10 + side_panel_h() - 12 - side_ts - k * pitch;
 }
 
-static void damage_side_full(void) { damage(0, WM_TOP_H, SIDE_AREA_W, scr->h); }
-static void damage_side(void) { damage(0, WM_TOP_H, side_hover >= 0 ? SIDE_AREA_W : WM_SIDE_W + 20, scr->h); }   /* подпись у значка - только при наведении */
+static void damage_side_full(void) {
+    damage(0, WM_TOP_H, SIDE_AREA_W, scr->h);
+    if (bottom_dock()) damage(0, scr->h - DOCK_ZONE, scr->w, scr->h);
+}
+static void damage_side(void) {
+    damage(0, WM_TOP_H, side_hover >= 0 ? SIDE_AREA_W : WM_SIDE_W + 20, scr->h);
+    if (bottom_dock()) damage(0, scr->h - DOCK_ZONE, scr->w, scr->h);
+}   /* подпись у значка - только при наведении */
 
 static int side_tx(void) { return SIDE_X + 6 + (TILE - side_ts) / 2; }   /* плитки выровнены по центру колонки */
 
+static int dock_width(void) {
+    int n = dock_count();
+    return n > 0 ? n * side_ts + (n - 1) * side_gap + (side_has_sep() ? SEP_GAP : 0) : 0;
+}
+static int side_item_x(int i) {
+    if (!bottom_dock() || side[i].bottom) return side_tx();
+    int k = 0, sep = 0;
+    for (int j = 0; j < i; j++) if (!side[j].bottom) {
+        k++;
+        if (side[i].temp && !side[j].temp) sep = SEP_GAP;
+    }
+    return (scr->w - dock_width()) / 2 + k * (side_ts + side_gap) + sep;
+}
+
 static int side_hit(int px, int py) {
     for (int i = 0; i < side_n; i++) {
-        int x = side_tx(), y = side_item_y(i);
+        int x = side_item_x(i), y = side_item_y(i);
         if (px >= x && px < x + side_ts && py >= y && py < y + side_ts) return i;
     }
     return -1;
@@ -210,7 +243,7 @@ static int side_hit(int px, int py) {
 
 int wm_side_center(int i, int* x, int* y) {
     if (i < 0 || i >= side_n) return -1;
-    *x = side_tx() + side_ts / 2; *y = side_item_y(i) + side_ts / 2;
+    *x = side_item_x(i) + side_ts / 2; *y = side_item_y(i) + side_ts / 2;
     return 0;
 }
 
@@ -284,8 +317,6 @@ static uint32_t accent_of(const win_t* w) {
 
 /* --- фон --- */
 
-static int image_background;
-
 static void bg_render(void) {
     int W = scr->w, H = scr->h;
     bg = (uint32_t*)ops.alloc((uint64_t)W * H * 4);
@@ -303,6 +334,7 @@ static void bg_render(void) {
 int wm_wallpaper_apply(const uint8_t* data, size_t len) {
     if (!scr || !bg || wallpaper_render(&bgs, data, len) != 0) return -1;
     image_background = 1;
+    side_layout();
     damage(0, 0, scr->w, scr->h);
     return 0;
 }
@@ -373,7 +405,7 @@ static int fit_zoom16(int cw, int ch) {
     int ax = scr->w >= 800 ? WM_SIDE_W + 8 : 8;
     int aw = scr->w - ax - 12;
     int ay = WM_TOP_H + 12;
-    int ah = scr->h - ay - 12;
+    int ah = workspace_bottom() - ay - 12;
     int maxw = aw - 2 * WM_PAD;
     int maxh = ah - WM_HEAD - WM_PAD;
     if (maxw < 1) maxw = 1;
@@ -388,12 +420,12 @@ static int fit_zoom16(int cw, int ch) {
 static void auto_place(win_t* w) {
     int ow = outer_w(w), oh = outer_h(w);
     int ax = scr->w >= 800 ? WM_SIDE_W + 8 : 8, aw = scr->w - ax - 12;
-    int ay = WM_TOP_H + 12, ah = scr->h - ay - 12;
+    int ay = WM_TOP_H + 12, ah = workspace_bottom() - ay - 12;
     int k = cascade++ % 4;
     int x = ax + (aw - ow) / 2 + k * 26, y = ay + (ah - oh) / 2 + k * 22 - 8;
     if (x + ow > scr->w - 8) x = scr->w - 8 - ow;
     if (x < 8) x = 8;
-    if (y + oh > scr->h - 4) y = scr->h - 4 - oh;
+    if (y + oh > workspace_bottom() - 4) y = workspace_bottom() - 4 - oh;
     if (y < ay) y = ay;
     w->x = x; w->y = y;
 }
@@ -827,7 +859,7 @@ static void apply_resize(int id) {
     } else if (w->resizable) {
         int nw = cx - (w->x + WM_PAD), nh = cy - (w->y + WM_HEAD);
         int maxw = w->cap_w, maxh = w->cap_h;
-        int sw = scr->w - w->x - 2 * WM_PAD, sh = scr->h - w->y - WM_HEAD - WM_PAD;
+        int sw = scr->w - w->x - 2 * WM_PAD, sh = workspace_bottom() - w->y - WM_HEAD - WM_PAD;
         if (sw < maxw) maxw = sw;
         if (sh < maxh) maxh = sh;
         if (nw > maxw) nw = maxw;
@@ -1209,19 +1241,31 @@ static void draw_side(surface_t* c, int ox, int oy) {
     if (!side_n) return;
     int x = SIDE_X + ox, y = WM_TOP_H + 10 + oy, w = TILE + 12, h = side_panel_h();
     int ts = side_ts, big = ts >= 36;
-    ui_round_rect(c, x, y, w, h, 16, TH_BAR0, 255);
-    ui_round_frame(c, x, y, w, h, 16, ui_mix(TH_BORDER, TH_CYAN, 60), 255);
+    const int horizontal = bottom_dock();
+    if (horizontal) {
+        int dw = dock_width();
+        if (dw > 0) {
+            int panel_x = (scr->w - dw) / 2 - 7 + ox, panel_y = scr->h - ts - 24 + oy;
+            ui_round_rect(c, panel_x, panel_y, dw + 14, ts + 14, 14, TH_SPATIAL_GLASS, TH_SPATIAL_GLASS_ALPHA);
+            ui_round_frame(c, panel_x, panel_y, dw + 14, ts + 14, 14, TH_SPATIAL_ACCENT, 110);
+        }
+    } else {
+        ui_round_rect(c, x, y, w, h, 16, TH_BAR0, 255);
+        ui_round_frame(c, x, y, w, h, 16, ui_mix(TH_BORDER, TH_CYAN, 60), 255);
+    }
     int top = wm_top();
     for (int i = 0; i < side_n; i++) if (side[i].temp && !side[i].bottom) {
         int pinned = 0; for (int j = 0; j < i; j++) if (!side[j].bottom && !side[j].temp) pinned = 1;
-        if (pinned) gfx_rect(c, SIDE_X + 12 + ox, side_item_y(i) - SEP_GAP / 2 - side_gap / 2 + oy, TILE - 12, 1, ui_mix(TH_BORDER, TH_CYAN, 90));
+        if (pinned && horizontal)
+            gfx_rect(c, side_item_x(i) - SEP_GAP / 2 - side_gap / 2 + ox, side_item_y(i) + 4 + oy, 1, ts - 8, TH_BORDER);
+        else if (pinned) gfx_rect(c, SIDE_X + 12 + ox, side_item_y(i) - SEP_GAP / 2 - side_gap / 2 + oy, TILE - 12, 1, ui_mix(TH_BORDER, TH_CYAN, 90));
         break;
     }
     for (int i = 0; i < side_n; i++) {
         int st = side_state(i, top, 0);
         int running = st > 0, shown = st >= 2, focused = st == 3;
         uint32_t col = side[i].color;
-        int tx = side_tx() + ox, ty = side_item_y(i) + oy;
+        int tx = side_item_x(i) + ox, ty = side_item_y(i) + oy;
         uint32_t fill = i == side_hover ? ui_mix(TH_TILE, col, 40) : TH_TILE;
         if (focused) ui_glow(c, tx, ty, ts, ts, 12, 3, col, 140);
         ui_round_rect(c, tx, ty, ts, ts, big ? 12 : 8, fill, 255);
@@ -1240,8 +1284,13 @@ static void draw_side(surface_t* c, int ox, int oy) {
             gfx_text(c, tx + ts - 11, ty - 1, b, TH_BAR0, -1);
         }
         /* индикатор у левого края: высокая яркая полоса - открыто, в фокусе (+ свечение плитки); короткая тусклая - свёрнуто */
-        if (running) ui_round_rect(c, SIDE_X + 1 + ox, ty + ts / 2 - (shown ? ts * 8 / TILE : 3), 3, shown ? ts * 16 / TILE : 6, 2, shown ? col : TH_TEXT_FAINT, 255);
-        if (focused) ui_round_rect(c, SIDE_X + w - 4 + ox, ty + ts / 2 - 3, 3, 6, 2, col, 255);   /* и справа: «в фокусе» заметнее */
+        if (horizontal && !side[i].bottom) {
+            if (running) ui_round_rect(c, tx + ts / 2 - (shown ? 8 : 3), ty + ts + 3, shown ? 16 : 6, 3, 2, shown ? col : TH_TEXT_FAINT, 255);
+            if (focused) ui_round_frame(c, tx, ty, ts, ts, big ? 12 : 8, TH_SPATIAL_FOCUS, 255);
+        } else {
+            if (running) ui_round_rect(c, SIDE_X + 1 + ox, ty + ts / 2 - (shown ? ts * 8 / TILE : 3), 3, shown ? ts * 16 / TILE : 6, 2, shown ? col : TH_TEXT_FAINT, 255);
+            if (focused) ui_round_rect(c, SIDE_X + w - 4 + ox, ty + ts / 2 - 3, 3, 6, 2, col, 255);
+        }   /* и справа: «в фокусе» заметнее */
     }
     if (side_hover >= 0) {                                   /* подпись к значку под курсором */
         int hi; int st = side_state(side_hover, top, &hi);
@@ -1259,6 +1308,12 @@ static void draw_side(surface_t* c, int ox, int oy) {
         lw += 20;
         if (lw > 440) lw = 440;
         int lx = SIDE_X + TILE + 22 + ox;
+        if (horizontal && !side[side_hover].bottom) {
+            lx = side_item_x(side_hover) + ts / 2 - lw / 2 + ox;
+            if (lx < ox + 8) lx = ox + 8;
+            if (lx + lw > ox + scr->w - 8) lx = ox + scr->w - 8 - lw;
+            ty = side_item_y(side_hover) + oy - th - 16;
+        }
         ui_round_rect(c, lx, ty, lw, th, 8, TH_BAR0, 245);
         ui_round_frame(c, lx, ty, lw, th, 8, side[side_hover].color, 200);
         int ly = ty + 5;
@@ -1482,7 +1537,7 @@ static void compose_rect(int fs, int x0, int y0, int x1, int y1) {
     }
     if (fs < 0) {
         if (y0 < WM_TOP_H) draw_topbar(&clip, ox, oy);
-        if (x0 < SIDE_AREA_W) draw_side(&clip, ox, oy);
+        if (x0 < SIDE_AREA_W || (bottom_dock() && y1 > scr->h - DOCK_ZONE)) draw_side(&clip, ox, oy);
         if (notice_count) draw_notifications(&clip, ox, oy);
         if (launcher_open) draw_launcher(&clip, ox, oy);
     } else draw_pill(&clip, ox, oy, fs, pill);

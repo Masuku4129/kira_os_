@@ -288,6 +288,11 @@ int main(int argc, char** argv) {
 
     /* левая панель: закреплённые по умолчанию (файла /var/dock нет) и «+» */
     { int x, y; CHECK(wm_side_center(0, &x, &y) == 0 && wm_side_center(3, &x, &y) == 0 && wm_side_center(4, &x, &y) != 0); }
+    if (getenv("KIRA_HOST_WALLPAPER") && W >= 640) {
+        int x0, x1, y0, y1;
+        CHECK(wm_side_center(0, &x0, &y0) == 0 && wm_side_center(1, &x1, &y1) == 0);
+        CHECK(x1 > x0 && y0 == y1 && y0 > H - 70 && x0 > WM_SIDE_W);
+    }
 
     /* разделы: Разум */
     click_tab(2);
@@ -479,7 +484,7 @@ int main(int argc, char** argv) {
             CHECK(rendered);
             if (rendered) {
                 CHECK(px[(H - 90) * W + W - 30] == ref[(H - 90) * W + W - 30]);
-                CHECK(px[(H - 120) * W + W / 2] == ref[(H - 120) * W + W / 2]);
+                CHECK(px[(H / 3) * W + W - 60] == ref[(H / 3) * W + W - 60]);
             }
             free(ref); free(src);
         } else CHECK(0 && "wallpaper fixture unavailable");
