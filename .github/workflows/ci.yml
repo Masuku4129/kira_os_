@@ -160,8 +160,8 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q clang lld nasm dosfstools mtools gnu-efi python3-cryptography python3-pil ca-certificates openssl
       - name: Mind synchronization source invariants
         run: python3 ci/check_mind_sync.py
-      - name: QMP disconnect regression tests
-        run: python3 -m unittest ci.test_qmp
+      - name: QMP disconnect and QEMU log regression tests
+        run: python3 -m unittest ci.test_qmp ci.test_qemu_diagnostics
       - name: binary image audit parser regression tests
         run: python3 -m unittest ci.test_audit_image
       - name: production image policy regression tests
