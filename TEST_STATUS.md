@@ -122,3 +122,7 @@ cc -O1 -g -Wall -Werror -DKIRA_HOST_TEST -I. -Iarch/x86_64 -no-pie \
 Дополнительно на локальной сборке Work/QEMU штатный сценарий перезагрузки с выдержкой прошёл на GICv2/EL1 и GICv3/EL2. Физические устройства и изоляция DMA на них не проверялись.
 
 [ISO и диск x86‑64](https://github.com/Masuku4129/kira_os_/actions/runs/50495026449/artifacts/17312612468) · [ARM64 образ](https://github.com/Masuku4129/kira_os_/actions/runs/50495026449/artifacts/17311879309) · [ARM64 журналы](https://github.com/Masuku4129/kira_os_/actions/runs/50495026449/artifacts/17313285129). Коммит публикации этого результата меняет только документацию.
+
+### Память: проверен код `0d94a12c`
+
+[GitHub Actions](https://github.com/Masuku4129/kira_os_/actions/runs/50498582943) и Work/QEMU: обе сборки и штатный host suite прошли, при 128 МиБ на обе архитектуры в сумме 320 учтённых циклов с возвратом всех пяти счётчиков после каждой пачки. [Подробности, журналы и ограничения](docs/MEMORY_VERIFICATION.md#итог-проверки-памяти-код-0d94a12c). Публикация результата меняет только документацию.
