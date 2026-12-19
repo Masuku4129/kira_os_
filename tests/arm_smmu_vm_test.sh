@@ -13,4 +13,5 @@ timeout 30s qemu-system-aarch64 -machine virt,iommu=smmuv3 -cpu cortex-a72 -m 25
     -kernel "$out/smmu-queue.elf" | tee "$out/serial.log"
 grep -Fxq 'SMMUv3 QEMU: 521 command acknowledgements and confirmed disable PASS' "$out/serial.log"
 grep -Fxq 'SMMUv3 QEMU: deny-only stream entry publish and revoke acknowledged PASS' "$out/serial.log"
+grep -Fxq 'SMMUv3 QEMU: disabled queue stayed idle; restart preserved revoked entry PASS' "$out/serial.log"
 ! grep -Fq 'FAIL' "$out/serial.log"

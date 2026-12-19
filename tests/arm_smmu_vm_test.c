@@ -1,6 +1,6 @@
 #include "drivers/iommu/arm_smmu.h"
 static _Alignas(16384) uint8_t arena[16u * 4096u];
-static size_t used;
+static size_t used, releases;
 static void *alloc(void *ctx, size_t pages, uint64_t *phys) {
     (void)ctx;
     if (pages > 16u - used) return 0;
@@ -11,6 +11,7 @@ static void *alloc(void *ctx, size_t pages, uint64_t *phys) {
 }
 static void release(void *ctx, void *va, uint64_t pa, size_t pages) {
     (void)ctx; (void)va; (void)pa; (void)pages; /* Arena stays reserved for the test. */
+    ++releases;
 }
 static volatile void *mapping(void *ctx, uint64_t pa, size_t bytes) {
     (void)ctx;
@@ -47,5 +48,21 @@ void smoke_main(void) {
     uart("SMMUv3 QEMU: deny-only stream entry publish and revoke acknowledged PASS\n");
     if (kira_smmu_v3_disable(&smmu, &p)) { uart("SMMU disable FAIL\n"); finish(); }
     uart("SMMUv3 QEMU: 521 command acknowledgements and confirmed disable PASS\n");
+    const uint32_t stopped_producer = smmu.cmdq_producer;
+    const size_t owned_pages = used;
+    if (smmu.enabled || releases ||
+        kira_smmu_v3_sync(&smmu, &p) != KIRA_SMMU_INVALID ||
+        kira_smmu_v3_set_deny(&smmu, &p, sid, 1) != KIRA_SMMU_INVALID ||
+        smmu.cmdq_producer != stopped_producer || ste[0] || used != owned_pages || releases) {
+        uart("SMMU disabled controller accepted work or changed page ownership FAIL\n"); finish();
+    }
+    if (kira_smmu_v3_enable(&smmu, &p) || ste[0] ||
+        kira_smmu_v3_set_deny(&smmu, &p, sid, 1) || ste[0] != 1 ||
+        kira_smmu_v3_set_deny(&smmu, &p, sid, 0) || ste[0] ||
+        kira_smmu_v3_disable(&smmu, &p) || smmu.enabled ||
+        used != owned_pages || releases) {
+        uart("SMMU restart or second deny lifecycle FAIL\n"); finish();
+    }
+    uart("SMMUv3 QEMU: disabled queue stayed idle; restart preserved revoked entry PASS\n");
     finish();
 }
