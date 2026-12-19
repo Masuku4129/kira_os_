@@ -1,6 +1,9 @@
 wasi: fd_write two buffers
 fd_write rc 0
 fd_write bytes 27
+stderr: ready
+stderr rc 0
+stderr bytes 14
 bad fd rc 8
 fault rc 21
 clock monotonic rc 0
