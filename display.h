@@ -7,7 +7,7 @@
 // только изменившимися областями и держит темп кадров по наносекундным часам.
 // Основа для будущего композитора (окна, курсор, GUI): все клиенты рисуют в поверхности,
 // показывает их один поток.
-int  display_init(unsigned long mbi_addr);   // 0 - экран есть; <0 - работаем без него
+int  display_init(unsigned long mbi_addr, int ignore_saved_resolution);   // 0 - экран есть; <0 - работаем без него
 enum { DISPLAY_MODE_1024 = 70, DISPLAY_MODE_1280 = 71, DISPLAY_MODE_KEEP = 72, DISPLAY_MODE_REVERT = 73 };
 /* Queue a mode preview, confirmation or revert for the compositor thread. */
 int display_request_mode(int action);

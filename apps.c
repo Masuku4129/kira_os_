@@ -911,8 +911,10 @@ void app_settings_draw(surface_t* s, const app_settings_t* st, int hover) {
                                  st->boot_profile_status > 0 ? "профиль сохранён" : "после перезапуска",
                                  st->resolution_pending ? "подтвердите: откат через 15 секунд" :
                                  st->resolution_status < 0 ? "смена режима не подтверждена" :
-                                 st->resolution_status == 2 ? "предыдущий режим восстановлен" :
-                                 st->resolution_status == 1 ? "новый режим подтверждён" :
+                                 st->resolution_status == APP_RES_MODE_REVERTED ? "предыдущий режим восстановлен" :
+                                 st->resolution_status == APP_RES_MODE_SAVING ? "сохранение разрешения" :
+                                 st->resolution_status == APP_RES_MODE_SAVED ? "разрешение сохранено" :
+                                 st->resolution_status == APP_RES_MODE_WRITE_UNCONFIRMED ? "диск не подтвердил сохранение" :
                                  st->live_modes ? "изменяется без перезагрузки" : "режим задаёт прошивка или драйвер" };
     static const uint32_t acc[7] = { TH_PURPLE, TH_CYAN, TH_GREEN, TH_AMBER, TH_BLUE, TH_CYAN, TH_BLUE };
     for (int r = 0; r < 7; r++) {

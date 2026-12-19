@@ -191,6 +191,18 @@ SC = [
          must=[r"\[KIRA FB\] ramfb: 1024x768 XRGB8888 frame in RAM, configured through fw_cfg DMA", r"\[KIRA DISPLAY\] Shell online",
                r"\[KIRA INPUT\] virtio-input: .*, MSI-X interrupt"],
          cmds=[("@sleep 3", []), ("@shot ramfb", [])]),
+    dict(name="arm64-console-ramfb", m="virt,gic-version=3", cpu="cortex-a72", smp=2, mem="512M",
+         qmp=True, shot_size=(1024, 768), shot_min_colors=2, shot_compare=("console-before", "console-after"),
+         extra=["-append", "kira.boot=console", "-device", "ramfb", "-device", "virtio-keyboard-pci"],
+         must=[r"ramfb: 1024x768", r"Local framebuffer console online", r"virtio-input"],
+         forbid=[r"Shell online", r"\[KIRA GPU\]"],
+         cmds=[("status", [r"interrupts: GICv3"]), ("@shot console-before", []),
+               ("@keys smp", [r"core 1: MPIDR 0x0+1, online"]), ("@shot console-after", [])]),
+    dict(name="arm64-console-headless", m="virt,gic-version=3", cpu="cortex-a72", smp=2, mem="512M",
+         extra=["-append", "kira.boot=console"],
+         must=[r"Console boot: serial only \(no usable platform framebuffer\)"],
+         forbid=[r"Shell online", r"\[KIRA GPU\]"],
+         cmds=[("status", [r"interrupts: GICv3"])]),
     dict(name="arm64-usb", m="virt,gic-version=3", cpu="cortex-a72", smp=2, mem="512M", disk="virtio-blk-pci",
          extra=["-device", "qemu-xhci,id=xhci", "-device", "usb-hub,bus=xhci.0,port=1",
                 "-device", "usb-kbd,bus=xhci.0,port=1.2", "-device", "usb-tablet,bus=xhci.0,port=2",
@@ -398,7 +410,7 @@ def run(sc, out):
                         q.cmd("screendump", filename=ppm); time.sleep(0.5)
                         if os.path.exists(ppm):
                             w, h, colors = ppm_to_png(ppm, ppm[:-4] + ".png"); os.unlink(ppm)
-                            if sc.get("shot_size") and ((w, h) != sc["shot_size"] or colors < 8):
+                            if sc.get("shot_size") and ((w, h) != sc["shot_size"] or colors < sc.get("shot_min_colors", 8)):
                                 err = f"снимок {cmd[6:]}: {w}x{h}, цветов {colors} - экран не нарисован"; break
                         else: err = f"снимок {cmd[6:]} не получен"; break
                         continue
@@ -434,8 +446,13 @@ def run(sc, out):
             if not err:
                 text = log.decode(errors="replace")
                 forbid = [x for x in NO_ERR if not (sc.get("fault") and x == r"exception on core") and x not in sc.get("allow", [])]
+                forbid += sc.get("forbid", [])
                 for rx in forbid:
                     if re.search(rx, text): err = f"в журнале «{rx}»"; break
+                if not err and sc.get("shot_compare"):
+                    a, b = [os.path.join(d, name + ".png") for name in sc["shot_compare"]]
+                    if open(a, "rb").read() == open(b, "rb").read():
+                        err = "экран консоли не изменился после команды с клавиатуры"
     finally:
         p.kill(); p.wait()
         open(os.path.join(d, "serial.log"), "wb").write(log)

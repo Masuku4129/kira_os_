@@ -26,6 +26,8 @@ typedef struct { fb_info_t info; void* front; } fb_mode_plan_t;
 int fb_mode_prepare(fb_mode_plan_t* plan, uint32_t w, uint32_t h);
 void fb_mode_swap(fb_mode_plan_t* plan, uint64_t phys, void* front_pixels);
 void fb_mode_discard(fb_mode_plan_t* plan);
+/* Boot only, before window/screen users exist. Releases CPU-owned storage only. */
+void fb_abandon_boot_framebuffer(void);
 
 void fb_frame_done(void);
 int fb_available(void);

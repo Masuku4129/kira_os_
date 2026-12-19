@@ -51,6 +51,8 @@ typedef struct {
 } wm_ops_t;
 
 void wm_init(surface_t* screen, const wm_ops_t* ops);
+/* Boot only: release surfaces before trying another display backend. */
+void wm_abort_boot(void);
 
 /* Only the display thread, between frames. Start with a zeroed plan.
    Prepare allocates WM background storage; optionally decode the original KWP

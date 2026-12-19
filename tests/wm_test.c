@@ -212,6 +212,34 @@ static void screen_switch(void) {
     puts("wm: screen preflight, preservation, full redraw and allocation-free rollback passed");
 }
 
+static void abort_boot(void) {
+    surface_t first = { calloc(640u * 480u, 4), 640, 480, 640 };
+    surface_t fallback = { calloc(800u * 600u, 4), 800, 600, 800 };
+    CHECK(first.px && fallback.px);
+    wm_ops_t ops = { al, nt, inp, lc, rz, tb, 0, rel };
+    wm_init(&first, &ops);
+    int own = wm_create_ex("startup console", 100, 100, 32, 16, WM_RESIZABLE, 64, 32);
+    uint32_t* external = calloc(32u * 16u, sizeof(uint32_t));
+    CHECK(own >= 0 && external);
+    CHECK(wm_create_user("borrowed surface", 140, 160, 32, 16, external) >= 0);
+    uint64_t before = released_bytes;
+    wm_abort_boot();
+    CHECK(released_bytes - before == (640u * 480u + 64u * 32u) * sizeof(uint32_t));
+    CHECK(wm_top() == -1);
+    /* The failed compositor must neither free the framebuffer nor borrowed windows. */
+    external[0] = 0x123456u;
+    first.px[0] = 0x654321u;
+    free(external);
+    free(first.px);
+    wm_init(&fallback, &ops);
+    CHECK(wm_create_ex("fallback console", 100, 100, 32, 16, WM_RESIZABLE, 64, 32) >= 0);
+    int x, y, dw, dh;
+    CHECK(wm_compose(&x, &y, &dw, &dh) && dw == 800 && dh == 600);
+    wm_abort_boot();
+    free(fallback.px);
+    puts("wm: failed boot releases only owned storage and can initialize a fallback screen");
+}
+
 int main(void) {
     surface_t scr = { calloc(1024 * 768, 4), 1024, 768, 1024 };
     wm_ops_t ops = { al, nt, inp, lc, rz, tb, 0, rel };
@@ -620,6 +648,7 @@ int main(void) {
     dock_states();
     responsive_topbar();
     screen_switch();
+    abort_boot();
     printf("wm: shell top bar (responsive tabs and fitted app windows at 640x480, 800x600, 1024x768, 1280x720, 1920x1080; clock and meters), side launcher, traffic-light buttons, z-order, damage, drag, "
            "fullscreen, pinned, app and kernel input, zoom, owner resize, live background, culling = full redraw, dock states / cycling / compression passed\n");
     return 0;

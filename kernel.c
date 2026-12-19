@@ -231,7 +231,7 @@ void kernel_main(unsigned long magic, unsigned long addr) {
         uart_print("[KIRA DISPLAY] Console boot requested; graphical shell not started.\n");
     } else {
         earlycon_stop();
-        if (display_init(addr) != 0) {
+        if (display_init(addr, kbi_cmdline_has(bootinfo, bootinfo_size, "kira.screen=default")) != 0) {
             int ec_rc = earlycon_init(addr);
             uart_print("[KIRA DISPLAY] Running without the graphical shell (");
             uart_print(ec_rc == 0 ? "text console on screen" : "serial console only");

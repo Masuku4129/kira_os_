@@ -81,6 +81,7 @@ static unsigned mind_page, mind_btn;
 static unsigned files_btn, set_btn;
 static int set_boot_notice;
 static int resolution_request, resolution_status;
+static int resolution_write, resolution_written;
 static uint64_t resolution_deadline;
 static fb_mode_plan_t resolution_fb;
 static wm_screen_plan_t resolution_wm;
@@ -602,20 +603,54 @@ static void governor(uint64_t now) {
    new composition jobs. Prepared old buffers make the rollback allocation-free. */
 int display_request_mode(int action) {
     if (action < DISPLAY_MODE_1024 || action > DISPLAY_MODE_REVERT || !virtio_gpu_mode_available()) return -1;
-    __atomic_store_n(&resolution_request, action, __ATOMIC_RELEASE);
-    return 0;
+    if (__atomic_load_n(&resolution_write, __ATOMIC_ACQUIRE)) return -1;
+    int empty = 0;
+    return __atomic_compare_exchange_n(&resolution_request, &empty, action, 0,
+                                       __ATOMIC_RELEASE, __ATOMIC_RELAXED) ? 0 : -1;
+}
+
+#define RESOLUTION_PREF_PATH "/var/display-mode"
+static const char resolution_narrow[] = "KDM1:1024x768\n";
+static const char resolution_wide[] = "KDM1:1280x800\n";
+
+static int resolution_preference(void) {
+    char value[sizeof resolution_narrow];
+    if (vfs_read(RESOLUTION_PREF_PATH, 0, value, sizeof value) != (int64_t)(sizeof value - 1)) return 0;
+    int narrow = 1, wide = 1;
+    for (unsigned i = 0; i < sizeof value - 1; i++) {
+        narrow &= value[i] == resolution_narrow[i];
+        wide &= value[i] == resolution_wide[i];
+    }
+    return narrow ? DISPLAY_MODE_1024 : wide ? DISPLAY_MODE_1280 : 0;
+}
+
+static void resolution_write_done(int rc) {
+    uart_print(rc ? "[KIRA DISPLAY] Resolution preference write not confirmed.\n" :
+                    "[KIRA DISPLAY] Resolution preference saved.\n");
+    __atomic_store_n(&resolution_written, rc == 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&resolution_write, 0, __ATOMIC_RELEASE);
 }
 
 static void resolution_tick(uint64_t now) {
+    if (resolution_status == APP_RES_MODE_SAVING) {
+        if (__atomic_load_n(&resolution_write, __ATOMIC_ACQUIRE)) return;
+        resolution_status = __atomic_load_n(&resolution_written, __ATOMIC_RELAXED) ? APP_RES_MODE_SAVED : APP_RES_MODE_WRITE_UNCONFIRMED;
+        draw_settings();
+    }
     int requested = __atomic_exchange_n(&resolution_request, 0, __ATOMIC_ACQ_REL);
     if (resolution_deadline) {
         if (requested == DISPLAY_MODE_KEEP && now && now < resolution_deadline) {
             fb_mode_discard(&resolution_fb);
             wm_screen_cancel(&resolution_wm);
             resolution_deadline = 0;
-            resolution_status = 1;
+            resolution_status = APP_RES_MODE_SAVING;
             draw_settings();
             uart_print("[KIRA DISPLAY] Resolution confirmed.\n");
+            const char* value = fb_get_info()->width == 1024 ? resolution_narrow : resolution_wide;
+            __atomic_store_n(&resolution_write, 1, __ATOMIC_RELEASE);
+            if (explorer_write_async(RESOLUTION_PREF_PATH, value, sizeof resolution_narrow - 1,
+                                     resolution_write_done) != 0)
+                resolution_write_done(-1);
         } else if (requested == DISPLAY_MODE_REVERT || (now && now >= resolution_deadline)) {
             uint64_t phys;
             void* pixels;
@@ -627,7 +662,7 @@ static void resolution_tick(uint64_t now) {
             fb_mode_discard(&resolution_fb); /* CPU-owned only; GPU retains both DMA slots */
             wm_screen_cancel(&resolution_wm);
             resolution_deadline = 0;
-            resolution_status = rc ? -1 : 2;
+            resolution_status = rc ? APP_RES_MODE_REJECTED : APP_RES_MODE_REVERTED;
             draw_settings();
             uart_print(rc ? "[KIRA DISPLAY] Previous resolution not acknowledged; use serial or reboot.\n" :
                             "[KIRA DISPLAY] Previous resolution restored.\n");
@@ -646,14 +681,14 @@ static void resolution_tick(uint64_t now) {
     fb_mode_swap(&resolution_fb, phys, pixels);
     wm_screen_commit(&resolution_wm, fb_surface());
     resolution_deadline = clock_ns() + 15000000000ULL;
-    resolution_status = 0;
+    resolution_status = APP_RES_MODE_UNCHANGED;
     draw_settings();
     uart_print("[KIRA DISPLAY] Resolution preview "); uart_print_dec(w); uart_print("x"); uart_print_dec(h); uart_print(".\n");
     return;
 reject:
     fb_mode_discard(&resolution_fb);
     wm_screen_cancel(&resolution_wm);
-    resolution_status = -1;
+    resolution_status = APP_RES_MODE_REJECTED;
     draw_settings();
     uart_print("[KIRA DISPLAY] Resolution preview could not be applied.\n");
 }
@@ -775,22 +810,67 @@ static int load_wallpaper(void) {
     return loaded;
 }
 
-int display_init(unsigned long mbi) {
+/* Retain the proven default desktop until both the alternate CPU buffer
+   and its compositor background are available and the GPU acknowledges it. */
+static int resolution_restore(void) {
+    int mode = resolution_preference();
+    if (!mode) return 0;
+    uint32_t w = mode == DISPLAY_MODE_1024 ? 1024 : 1280;
+    uint32_t h = mode == DISPLAY_MODE_1024 ? 768 : 800;
+    const fb_info_t* info = fb_get_info();
+    if (info->width != w || info->height != h) {
+        fb_mode_plan_t plan = { 0 };
+        wm_screen_plan_t screen = { 0 };
+        if (fb_mode_prepare(&plan, w, h) != 0 || wm_screen_prepare(&screen, (int)w, (int)h) != 0) {
+            fb_mode_discard(&plan);
+            wm_screen_cancel(&screen);
+            uart_print("[KIRA DISPLAY] Not enough memory for saved resolution; using default.\n");
+            return 0;
+        }
+        uint64_t phys;
+        void* pixels;
+        int rc = virtio_gpu_set_mode(w, h, &phys, &pixels);
+        if (!rc) {
+            fb_mode_swap(&plan, phys, pixels);
+            wm_screen_commit(&screen, fb_surface());
+        }
+        fb_mode_discard(&plan);
+        wm_screen_cancel(&screen);
+        if (rc == -2) return -1;    /* Device is stopped; it retains unconfirmed DMA buffers. */
+        if (rc != 0) return 0;
+    }
+    resolution_status = APP_RES_MODE_SAVED;
+    uart_print("[KIRA DISPLAY] Saved resolution applied: ");
+    uart_print_dec(w); uart_print("x"); uart_print_dec(h); uart_print(".\n");
+    return 0;
+}
+
+int display_init(unsigned long mbi, int ignore_saved_resolution) {
     framegov_init(&gov);
     /* кадровый буфер от загрузчика (multiboot), иначе - virtio-gpu по PCI (QEMU virt на ARM64, машины без VBE) */
     int rc = mbi ? fb_init(mbi) : -1;
-    if (rc != 0 && virtio_gpu_probe() == 0) rc = 0;
+    int virtio = rc != 0 && virtio_gpu_probe() == 0;
+    if (virtio) rc = 0;
     if (rc != 0 && platform_fb_probe() == 0) rc = 0;            /* ARM: ramfb, simple-framebuffer из дерева устройств */
     if (rc != 0) return rc;
     wm_ops_t ops = { wm_alloc, on_visibility, on_input, on_launch, on_resize, on_tab, on_side_alt, wm_release };
+desktop:
     wm_init(fb_surface(), &ops);
     surface_t* fbs = fb_surface();
-    files_grid = load_wallpaper() && fbs->w >= WM_SPATIAL_MIN_W && fbs->h >= WM_SPATIAL_MIN_H;
     w_con = wm_create_ex("Терминал", WM_AUTO, WM_AUTO, CON_W, CON_H, WM_RESIZABLE, fbs->w, fbs->h);   // можно растянуть до размера экрана
     if (w_con < 0) { uart_print("[KIRA DISPLAY] cannot allocate window surfaces.\n"); return -7; }
     wm_set_resize_limits(w_con, 320, 160, 8, 16);       // кратно размеру знакоместа
     wm_set_tag(w_con, "Console");
     wm_set_subtitle(w_con, "журнал ядра");
+    if (virtio && !ignore_saved_resolution && resolution_restore() != 0) {
+        wm_abort_boot();
+        w_con = -1;
+        fb_abandon_boot_framebuffer();
+        if (platform_fb_probe() != 0) return -8;
+        virtio = 0;
+        goto desktop;
+    }
+    files_grid = load_wallpaper() && fbs->w >= WM_SPATIAL_MIN_W && fbs->h >= WM_SPATIAL_MIN_H;
     dock_default(&dock);                                   /* до чтения /var/dock: обычный набор */
     side_rebuild(1);
     wm_tabs_set(tabs, (int)(sizeof tabs / sizeof tabs[0]));

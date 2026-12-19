@@ -213,3 +213,15 @@ void fb_present(void) {
         fb_frame_done();
     }
 }
+
+void fb_abandon_boot_framebuffer(void) {
+    fb_mode_plan_t old = { info, front };
+    ready = 0;
+    native = 0;
+    flush_hook = 0;
+    front = 0;
+    back = (surface_t){ 0 };
+    info = (fb_info_t){ 0 };
+    dx0 = dy0 = 1 << 30; dx1 = dy1 = 0;
+    fb_mode_discard(&old);
+}

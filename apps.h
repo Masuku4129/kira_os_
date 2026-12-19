@@ -35,6 +35,11 @@ const char* app_files_place(int index);   /* возвращает h->kind */
 
 /* Настройки. Коды элементов: 10+режим (0 наблюдает, 1 действует), 20+анимация (0..3, 4 - авто),
    30 - пояс минус, 31 - пояс плюс, 40+телеметрия (0/1), 50+уведомления Разума (0 выкл, 1 важные, 2 все). */
+enum {
+    APP_RES_MODE_REJECTED = -1, APP_RES_MODE_UNCHANGED = 0,
+    APP_RES_MODE_REVERTED = 2, APP_RES_MODE_SAVING,
+    APP_RES_MODE_SAVED, APP_RES_MODE_WRITE_UNCONFIRMED
+};
 typedef struct {
     int mode, fx_user, fx, tz_min, telemetry, experience, cores, rtc_local, notify;
     const char* irqc;     /* контроллер прерываний (platform_irq_name) */

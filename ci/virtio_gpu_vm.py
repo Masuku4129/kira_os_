@@ -6,12 +6,15 @@ import os
 from pathlib import Path
 import re
 import select
+import shutil
+import tempfile
 import subprocess
 import time
 
 PROMPT = "кира> ".encode()
 SHELL = b"[KIRA DISPLAY] Shell online"
 SCANOUT = re.compile(rb"\[KIRA GPU\] virtio-gpu: (\d+)x(\d+) 2D scanout")
+SAVED = re.compile(rb"Saved resolution applied: (\d+)x(\d+)")
 FATAL = re.compile(rb"\[KIRA (?:KERNEL PANIC|FATAL|VMM ERROR)\]")
 
 
@@ -102,7 +105,7 @@ def file_read_back(p, serial, guest_in, guest_out):
                    lambda d: re.search(rb"\nkira-virtio-smoke\r?\n", d) and PROMPT in d)
 
 
-def check_live_modes(p, qmp, out, serial, guest_in, guest_out):
+def check_live_modes(p, qmp, out, serial, guest_in, guest_out, initial):
     def command(cmdline, phrase):
         return serial_command(p, serial, guest_in, guest_out, cmdline,
                               lambda d: phrase in d and PROMPT in d)
@@ -125,23 +128,39 @@ def check_live_modes(p, qmp, out, serial, guest_in, guest_out):
                     "acknowledged resolution preview", start, 15, uart=guest_out)
         return geometry("mode-" + mode.decode(), dims)
 
-    narrow = preview(b"1024x768", (1024, 768))
+    selected, other = ((1280, 800), (1024, 768)) if initial == (1024, 768) else ((1024, 768), (1280, 800))
+    def mode_name(dims):
+        return f"{dims[0]}x{dims[1]}".encode()
+    chosen, alternate = mode_name(selected), mode_name(other)
+    confirmed = preview(chosen, selected)
     file_read_back(p, serial, guest_in, guest_out)
     start = serial.stat().st_size
     command(b"screenmode keep\r", b"screenmode: queued")
     wait_serial(p, serial, lambda d: b"Resolution confirmed." in d,
                 "mode confirmation", start, 8, uart=guest_out)
-    broad = preview(b"1280x800", (1280, 800))
+    wait_serial(p, serial, lambda d: b"Resolution preference saved." in d,
+                "confirmed on-disk resolution", start, 8, uart=guest_out)
+    command(b"cat /var/display-mode\r", b"KDM1:" + chosen)
+    next_mode = preview(alternate, other)
     start = serial.stat().st_size
     wait_serial(p, serial, lambda d: b"Previous resolution restored." in d,
                 "automatic revert after confirmation timeout", start, 24, uart=guest_out)
-    reverted = geometry("mode-auto-revert", (1024, 768))
+    reverted = geometry("mode-auto-revert", selected)
     file_read_back(p, serial, guest_in, guest_out)
-    return {"confirmed": narrow, "preview": broad, "automatic_revert": reverted}
+    command(b"cat /var/display-mode\r", b"KDM1:" + chosen)
+    start = serial.stat().st_size
+    qmp.call("system_reset")
+    wait_serial(p, serial, lambda d: SHELL in d and PROMPT in d and
+                b"Saved resolution applied: " + chosen in d,
+                "desktop with saved resolution after reset", start, 60, uart=guest_out)
+    restored = geometry("mode-restored-after-reset", selected)
+    file_read_back(p, serial, guest_in, guest_out)
+    return {"confirmed": confirmed, "preview": next_mode, "automatic_revert": reverted,
+            "restored_after_reset": restored}
 
 
-def run(a, mode):
-    out = a.out / mode
+def run(a, mode, disk=None, cold_saved=None):
+    out = a.out / (mode + "-cold" if cold_saved else mode)
     out.mkdir(parents=True, exist_ok=True)
     uart = out / "uart"
     rx = uart.with_suffix(".in")
@@ -160,9 +179,11 @@ def run(a, mode):
         cmd += ["-L", a.firmware]
     cmd += ["-m", "256", "-smp", "2", "-display", "none", "-monitor", "none",
             "-qmp", "stdio", "-chardev", f"pipe,id=serial,path={uart},logfile={serial}",
-            "-serial", "chardev:serial", "-nic", "none", "-snapshot",
-            "-drive", f"file={a.disk},id=system,format=raw,if=none",
+            "-serial", "chardev:serial", "-nic", "none",
+            "-drive", f"file={disk or a.disk},id=system,format=raw,if=none",
             "-device", "virtio-blk-pci,drive=system,disable-legacy=on"]
+    if disk is None:
+        cmd += ["-snapshot"]
     if mode == "virtio-2d":
         cmd += ["-device", "virtio-gpu-pci"]
     elif mode == "arm-ramfb":
@@ -182,7 +203,10 @@ def run(a, mode):
                         match = SCANOUT.search(data)
                         if not match:
                             raise RuntimeError("desktop did not use VirtIO GPU")
-                        geometry = tuple(map(int, match.groups()))
+                        saved = SAVED.search(data)
+                        geometry = tuple(map(int, (saved or match).groups()))
+                        if cold_saved and (not saved or geometry != cold_saved):
+                            raise RuntimeError(f"cold boot did not restore {cold_saved}, got {geometry}")
                     elif mode == "arm-ramfb":
                         match = re.search(rb"\[KIRA FB\] ramfb: (\d+)x(\d+)", data)
                         if not match or SCANOUT.search(data):
@@ -194,7 +218,7 @@ def run(a, mode):
                     serial_command(p, serial, guest_in, guest_out, b"write /gpu-smoke.txt kira-virtio-smoke\r",
                                    lambda d: "записано".encode() in d and PROMPT in d)
                     file_read_back(p, serial, guest_in, guest_out)
-                    result = {"mode": mode, "serial_round_trip": True}
+                    result = {"mode": mode + "-cold" if cold_saved else mode, "serial_round_trip": True}
                     if geometry:
                         result["frame"] = capture(qmp, out / "desktop.ppm", geometry)
                     if mode == "virtio-2d":
@@ -204,13 +228,13 @@ def run(a, mode):
                         qmp.call("system_reset")
                         data = wait_serial(p, serial, lambda d: all(t in d for t in signs) and SCANOUT.search(d),
                                            "desktop after QEMU reset", start, uart=guest_out)
-                        new_mode = tuple(map(int, SCANOUT.search(data).groups()))
+                        new_mode = tuple(map(int, (SAVED.search(data) or SCANOUT.search(data)).groups()))
                         if new_mode != geometry:
                             raise RuntimeError(f"GPU mode changed after reset: {geometry} to {new_mode}")
                         file_read_back(p, serial, guest_in, guest_out)
                         result["after_reset"] = capture(qmp, out / "after-reset.ppm", geometry)
-                        if a.runtime_mode:
-                            result["live_modes"] = check_live_modes(p, qmp, out, serial, guest_in, guest_out)
+                        if a.runtime_mode and not cold_saved:
+                            result["live_modes"] = check_live_modes(p, qmp, out, serial, guest_in, guest_out, geometry)
                     if FATAL.search(serial.read_bytes()):
                         raise RuntimeError("guest panic before shutdown")
                     qmp.call("quit")
@@ -246,7 +270,17 @@ def main():
         if a.arch == "arm64":
             modes.append("arm-ramfb")
         for mode in modes:
-            result["cases"].append(run(a, mode))
+            if mode != "virtio-2d" or not a.runtime_mode:
+                result["cases"].append(run(a, mode))
+                continue
+            with tempfile.TemporaryDirectory(prefix="mode-disk-", dir=a.out) as temp:
+                disk = Path(temp) / "system.img"
+                shutil.copyfile(a.disk, disk)
+                live = run(a, mode, disk=disk)
+                result["cases"].append(live)
+                confirmed = live["live_modes"]["confirmed"]
+                result["cases"].append(run(a, mode, disk=disk,
+                    cold_saved=(confirmed["width"], confirmed["height"])))
         result["ok"] = True
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as err:
         result["error"] = str(err)

@@ -48,6 +48,7 @@ void fb_present(void) { presents_full++; }
 void fb_present_rect(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; presents_rect++; }
 void fb_frame_done(void) {}
 int virtio_gpu_probe(void) { return -1; }
+void fb_abandon_boot_framebuffer(void) {}
 int virtio_gpu_mode_available(void) { return 0; } /* fixed firmware framebuffer fixture */
 int virtio_gpu_set_mode(unsigned w, unsigned h, uint64_t* phys, void** pixels) {
     (void)w; (void)h; (void)phys; (void)pixels; return -1;
@@ -215,6 +216,10 @@ int explorer_write(const char* path, const void* data, unsigned len) {
     memcpy(EV.dock_text, data, len); EV.dock_len = (int32_t)len;      /* как будто записалось на диск */
     return 0;
 }
+int explorer_write_async(const char* path, const void* data, unsigned len, void (*done)(int)) {
+    (void)path; (void)data; (void)len; (void)done;
+    return -1;   /* no worker in host preview */
+}
 uint32_t vfs_generation(void) { return 0; }
 int vfs_stat(const char* path, kfs_stat_t* st) {
     const char* file = getenv("KIRA_HOST_WALLPAPER");
@@ -301,7 +306,7 @@ int main(int argc, char** argv) {
              "WARN: heap 81% (cube3d)\n"
              "кира> ai why\n");
 
-    if (display_init(0x10000) != 0) { printf("display_init failed\n"); return 1; }
+    if (display_init(0x10000, 0) != 0) { printf("display_init failed\n"); return 1; }
     run(30);
     if (!getenv("KIRA_HOST_WALLPAPER")) CHECK(presents_rect > 10);
     else CHECK(presents_rect + presents_full > 0);

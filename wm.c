@@ -431,6 +431,15 @@ void wm_init(surface_t* screen, const wm_ops_t* o) {
     damage(0, 0, scr->w, scr->h);
 }
 
+
+void wm_abort_boot(void) {
+    for (int i = 0; i < WM_MAX_WIN; i++) if (win[i].used) wm_destroy(i);
+    if (bg && ops.release) ops.release(bg, (uint64_t)bgs.w * bgs.h * 4);
+    bg = 0;
+    bgs = (surface_t){ 0 };
+    scr = 0;
+}
+
 static int fit_zoom16(int cw, int ch) {
     /* Те же границы, что и auto_place: учитывать заголовок и рамку окна, а не только содержимое. */
     int ax = scr->w >= 800 ? WM_SIDE_W + 8 : 8;
