@@ -110,14 +110,21 @@ static void jfcmp(int dbl, u32 k) {                               /* 0 eq 1 ne 2
     } else { jpop(2); jpush(VK_CC); jv[jh_ - 1].cc = (u8)cc; }
 }
 
-/* Адрес доступа: константа в уже выданной памяти - без проверки; иначе индекс в rcx, проверка ea + размер <= длины (r14). */
+/* Константа в начальной памяти не требует проверки; доступ в будущих страницах проверяется по текущей длине R14. */
 static int jmem_addr(u32 ia, u32 off, u32 size, u32 avoid, i32* disp) {       /* 0 - [r15 + disp], 1 - [r15 + rcx + disp] */
     jv_t* e = &jv[ia];
     u64 lim = (u64)off + size;
     if (e->k == VK_CONST) {
         u64 ea = (u64)(u32)e->c + off;
-        if (ea + size <= (u64)mem_pages * 65536) { *disp = (i32)ea; return 0; }
-        jjmp_trap(TK_OOB); *disp = 0; return 0;
+        u64 end = ea + size;
+        if (end > (u64)mem_max * 65536) { jjmp_trap(TK_OOB); *disp = 0; return 0; }
+        if (end > (u64)mem_pages * 65536) {
+            /* memory.grow refreshes R14 at runtime, not while compiling. */
+            alu_ri(A_CMP, 1, R14, (i32)end);
+            jjcc_trap(2, TK_OOB);                                 /* jb: current length < end */
+        }
+        *disp = (i32)ea;
+        return 0;
     }
     if (lim > 0x7FFFFFFFull) { jjmp_trap(TK_OOB); *disp = 0; return 0; }
     int ra = jgpr(ia, avoid);
