@@ -22,3 +22,9 @@ cc -O1 -g -Wall -Werror -DKIRA_HOST_TEST -I. -Iarch/x86_64 -no-pie \
 
 - `tests/usb_test.c` с моделью USB и реальным разбором FAT16: RED на исходном коде при проверке имен `usb10` и `usb63`. GREEN после исправления с ASan/UBSan: 64 монтирования, список корня, чтение реального файла через `/usb63`, независимое отмонтирование `/usb10` и полный USB host fixture.
 - `cc -Wall -Werror -ffreestanding -I. -Iarch/x86_64 -c fscmd.c`: PASS на хосте. Это не физический USB.
+
+### Обёртка UEFI, L/M/N
+
+- `bash tests/uefi_boot_wrapper_test.sh`: RED на старой обёртке (сбой сборки вернул 0), GREEN на исправленной (ошибка, необязательный пропуск, строгий FAIL и проверка пары OVMF).
+- `bash -n` для изменённых shell-скриптов: PASS.
+- `bash tests/uefi_boot_test.sh` на рабочем компьютере: **SKIP**, нет пары OVMF CODE/VARS. Модель теста обёртки не заменяет запуск настоящей прошивки.

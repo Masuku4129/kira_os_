@@ -44,6 +44,7 @@ echo "gnu-efi не найден ($EFI_INC/efi.h): сборка загрузчи�
 fi
 echo "UEFI loader sources: compile passed"
 echo "== UEFI: наш загрузчик + GPT/ESP под OVMF (без GRUB) =="
+bash tests/uefi_boot_wrapper_test.sh
 tests/uefi_boot_test.sh
 
 echo "== pmm (synthetic Multiboot2 memory map, contiguous blocks) =="
