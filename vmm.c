@@ -363,7 +363,7 @@ int vmm_enable_write_combining(void) {
     return 0;
 }
 
-int vmm_space_unmap(uint64_t root, uint64_t va) {
+int vmm_space_take(uint64_t root, uint64_t va, uint64_t* physical_addr) {
     if ((va & (PAGE_SIZE - 1)) || va < VMM_USER_BASE || va >= VMM_USER_TOP) return -1;
     uint64_t* pml4 = (uint64_t*)(uintptr_t)(root & PTE_ADDR);
     uint64_t* pdpt = next_level(pml4, (va >> 39) & 0x1FF, 0, 0);
@@ -374,8 +374,13 @@ int vmm_space_unmap(uint64_t root, uint64_t va) {
     if (!pt) return -1;
     unsigned idx = (va >> 12) & 0x1FF;
     if (!(pt[idx] & PTE_PRESENT)) return -1;
+    if (physical_addr) *physical_addr = pt[idx] & PTE_ADDR;
     pt[idx] = 0;
     return 0;
+}
+
+int vmm_space_unmap(uint64_t root, uint64_t va) {
+    return vmm_space_take(root, va, 0);
 }
 
 int vmm_unmap_page(uint64_t va) {

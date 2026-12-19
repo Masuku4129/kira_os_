@@ -297,7 +297,7 @@ static EFI_STATUS load_boot_module(EFI_HANDLE image,
     status = uefi_call_wrapper(g_bs->AllocatePages, 4, AllocateMaxAddress,
                                EfiLoaderData, pages, &module_base);
     if (EFI_ERROR(status)) goto fail;
-    SetMem((VOID *)(UINTN)module_base, pages * KIRA_PAGE_SIZE, 0);
+    uefi_call_wrapper(g_bs->SetMem, 3, (VOID *)(UINTN)module_base, pages * KIRA_PAGE_SIZE, 0);
     read_size = file_size;
     status = uefi_call_wrapper(file->Read, 3, file, &read_size,
                                (VOID *)(UINTN)module_base);
@@ -503,18 +503,18 @@ static EFI_STATUS load_elf64(VOID *image,
     load_segments[0] = allocation_segment;
     allocation_count = 1;
 
-    /* Clear gaps and BSS, then copy each validated file-backed segment. */
-    SetMem((VOID *)(UINTN)allocation_base,
-           (UINTN)(allocation_end - allocation_base), 0);
+    /* Use firmware memory services through the UEFI ABI. The same names
+       exported by different GNU-EFI builds may use a different host ABI. */
+    uefi_call_wrapper(g_bs->SetMem, 3, (VOID *)(UINTN)allocation_base,
+                      (UINTN)(allocation_end - allocation_base), 0);
     for (i = 0; i < eh->phnum; ++i) {
         EFI_PHYSICAL_ADDRESS destination;
         if (ph[i].type != KIRA_PT_LOAD)
             continue;
         destination = ph[i].paddr ? ph[i].paddr : ph[i].vaddr;
         if (ph[i].filesz)
-            CopyMem((VOID *)(UINTN)destination,
-                    (UINT8 *)image + ph[i].offset,
-                    (UINTN)ph[i].filesz);
+            uefi_call_wrapper(g_bs->CopyMem, 3, (VOID *)(UINTN)destination,
+                              (UINT8 *)image + ph[i].offset, (UINTN)ph[i].filesz);
     }
 
     *entry_out = eh->entry;
@@ -612,7 +612,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *system_table)
     EFI_PHYSICAL_ADDRESS kernel_base = 0;
     UINT64 kernel_size = 0;
     EFI_PHYSICAL_ADDRESS bootinfo_physical = (1ULL << 30) - 1;
-    kira_uefi_kbi_info kbi_info;
+    kira_uefi_kbi_info kbi_info = {0};
     UINT32 bootinfo_size = 0;
     UINTN map_size = 0;
     UINTN map_key = 0;
@@ -620,7 +620,6 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *system_table)
     UINT32 descriptor_version = 0;
     UINTN attempt;
 
-    SetMem(&kbi_info, sizeof(kbi_info), 0);
     InitializeLib(image, system_table);
     g_st = system_table;
     g_bs = system_table->BootServices;

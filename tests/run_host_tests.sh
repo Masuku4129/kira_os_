@@ -10,6 +10,9 @@ T=$(mktemp -d)
 echo "== уровни архитектуры (docs/architecture/levels.map) =="
 python3 ci/check_layers.py
 
+echo "== generated program manifest architecture =="
+bash tests/build_manifest_order_test.sh
+
 echo "== process PID allocator (no wrap/reuse for private IPC principals) =="
 $CC $FLAGS -o $T/proc-pid tests/proc_pid_test.c
 $T/proc-pid
@@ -19,6 +22,10 @@ $CC $FLAGS -o $T/logic tests/logic_test.c immune.c sha256.c \
     -Wl,--defsym=ro_start=ro_area -Wl,--defsym=ro_end=ro_area+256 \
     -Wl,--defsym=text_start=text_area -Wl,--defsym=text_end=text_area+512
 $T/logic
+
+echo "== watchdog pause accounting =="
+$CC $FLAGS -o "$T/watchdog-timing" tests/watchdog_timing_test.c
+"$T/watchdog-timing"
 
 echo "== kernel heap (size classes, large page runs, ownership table, bad frees, random load, OOM) =="
 $CC $FLAGS -fsanitize=address,undefined -o $T/heap tests/heap_test.c heap.c
@@ -38,17 +45,24 @@ EFI_INC=${EFI_INCLUDE:-/usr/include/efi}
 if [ -s "$EFI_INC/efi.h" ]; then
 EFI_CFLAGS="-O2 -Wall -Wextra -Werror -fpic -fshort-wchar -mno-red-zone -fno-stack-protector -fno-stack-check -fno-strict-aliasing -DEFI_FUNCTION_WRAPPER -isystem $EFI_INC -isystem $EFI_INC/x86_64"
 $CC $EFI_CFLAGS -c arch/x86_64/uefi/loader.c -o $T/uefi-loader.o
+# Firmware memory services must be called through uefi_call_wrapper.
+# GNU-EFI helper symbols have differing ABIs across distro builds.
+if nm -u "$T/uefi-loader.o" | grep -Eq ' U (SetMem|CopyMem)$'; then
+    echo "UEFI loader: direct dependency on ABI-sensitive GNU-EFI memory helpers" >&2
+    exit 1
+fi
 $CC $EFI_CFLAGS -I. -Iarch/x86_64/uefi -c arch/x86_64/uefi/uefi_kbi.c -o $T/uefi-kbi.o
 else
 echo "gnu-efi не найден ($EFI_INC/efi.h): сборка загрузчика пропущена (в CI он есть)"
 fi
 echo "UEFI loader sources: compile passed"
 echo "== UEFI: наш загрузчик + GPT/ESP под OVMF (без GRUB) =="
+bash tests/uefi_boot_wrapper_test.sh
 tests/uefi_boot_test.sh
 
 echo "== pmm (synthetic Multiboot2 memory map, contiguous blocks) =="
 $CC $FLAGS -o $T/pmm tests/pmm_test.c pmm.c bootinfo_mb2.c bootinfo.c -Wl,--defsym=kernel_start=0x100000 -Wl,--defsym=kernel_end=0x320000
-$T/pmm | head -4
+"$T/pmm"
 echo "== ARM64 PMM (permanent reservations, high-range bitmap, atomic contiguous free) =="
 $CC $FLAGS -o $T/pmm-arm tests/pmm_arm_test.c arch/aarch64/pmm_arm.c
 $T/pmm-arm
@@ -151,6 +165,10 @@ echo "== KiraFS (files, dirs, crash at every write, corruption fuzz) =="
 $CC $FLAGS -fsanitize=address,undefined -Itests -o $T/kfs tests/kfs_test.c tests/kfs_v1_ref.c kfs.c store.c
 $T/kfs
 
+echo "== PCI ECAM bridge windows =="
+$CC $FLAGS -fsanitize=undefined -o $T/pci-bridge tests/pci_bridge_test.c pci.c
+$T/pci-bridge
+
 echo "== PCI + virtio-blk (bus model, device model, init order, rings, KiraFS over virtio) =="
 $CC $FLAGS -fsanitize=undefined -DSPIN_LIMIT=200000 -o $T/virtio tests/virtio_test.c virtio.c virtio_blk.c pci.c kfs.c store.c
 $T/virtio
@@ -190,6 +208,10 @@ $T/kobj
 echo "== core fault isolation decision + per-core log line buffer =="
 $CC $FLAGS -o $T/corefault tests/corefault_test.c corefault.c linebuf.c
 $T/corefault
+
+echo "== UART record boundaries and output ordering =="
+$CC $FLAGS -o $T/uart-record tests/uart_record_test.c linebuf.c
+$T/uart-record
 
 echo "== scaling: size policy and scheduler on 1, 2, 3, 4, 8, 16, 64 cores =="
 $CC $FLAGS -o $T/scale tests/scale_test.c scale.c sched.c percpu.c
@@ -438,6 +460,8 @@ $CC $FLAGS -fsanitize=address,undefined -o $T/sb16 tests/sb16_test.c sb16.c
 $T/sb16
 $CC $FLAGS -fsanitize=address,undefined -o $T/net tests/net_test.c net.c
 $T/net
+$CC $FLAGS -ffunction-sections -fdata-sections -fsanitize=address,undefined -Wl,--gc-sections -o $T/udp-xmit tests/udp_xmit_test.c ip6.c
+$T/udp-xmit
 echo "== IPv4/IPv6 fragment reassembly (all orders, overlaps, duplicates, oversize, TTL, memory limits) =="
 $CC $FLAGS -fsanitize=address,undefined -o $T/ipfrag tests/ipfrag_test.c ipfrag.c
 $T/ipfrag

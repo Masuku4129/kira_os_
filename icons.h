@@ -12,4 +12,7 @@ enum { ICON_TERMINAL = 1, ICON_FOLDER, ICON_FILE, ICON_AI, ICON_BRAIN, ICON_MONI
 
 void icon_draw(surface_t* s, int cx, int cy, int size, int kind, uint32_t color, int glow);
 
+/* Spatial application glyph: one crisp, size-scaled outline; focus is colored uniformly. */
+void icon_draw_app(surface_t* s, int cx, int cy, int size, int kind, int active);
+
 #endif

@@ -12,11 +12,13 @@
 #include "life.h"
 #include "mind_sys.h"
 #include "heap.h"
+#include "vmm.h"
 #include "immune.h"
 #include "sched.h"
 #include "fscmd.h"
 #include "pci.h"
 #include "blk.h"
+#include "vfs.h"
 void smp_describe(void (*out)(const char*)) { out("smp stub\n"); }
 int smp_selftest_start(void) { return -1; }
 char kernel_start[4096];
@@ -71,16 +73,24 @@ void platform_status(void (*out)(const char*)) { out("IRQ stub\n"); }
 void platform_hw(void (*out)(const char*)) { hw_describe(hw_get(), out); }
 void build_cmd(const char* a) { (void)a; }
 int platform_console_cmd(const char* c, const char* a) { (void)c; (void)a; return 0; }
-void platform_poweroff(void) {}
-void platform_reboot(void) {}
+static unsigned poweroff_calls, reboot_calls, block_flush_calls, flush_calls;
+static int failed_usb = -1, failed_block;
+static uint64_t visited_volumes;
+void platform_poweroff(void) { poweroff_calls++; }
+void platform_reboot(void) { reboot_calls++; }
 int rng_get(void* o, unsigned long n) { for (unsigned long i = 0; i < n; i++) ((unsigned char*)o)[i] = (unsigned char)i; return 0; }
 const char* rng_sources(void) { return "test"; }
 int audio_master(int p) { return p < 0 ? 100 : p; }
 void audiocmd_record(const char* a) { (void)a; }
 void audiocmd_sound(const char* a) { (void)a; }
 void audiocmd_beep(const char* a) { (void)a; }
-int blk_flush_all(void) { return 0; }
-int vfs_flush(int n) { (void)n; return 0; }
+int blk_flush_all(void) { block_flush_calls++; return failed_block; }
+int vfs_flush(int n) {
+    CHECK(n >= 0 && n < VFS_MAX);
+    visited_volumes |= UINT64_C(1) << n;
+    flush_calls++;
+    return n == failed_usb ? KFS_ERR_IO : n == VFS_MAX - 1 ? KFS_OK : KFS_ERR_NOFS;
+}
 void prog_request_file(const char* n, const char* f) { (void)n; (void)f; }
 void life_print(void) {}
 void display_print_info(void) { emit("[FB] info\n"); }
@@ -113,6 +123,10 @@ uint32_t pmm_get_total_memory_kb(void) { return 0; }
 uint64_t pmm_alloc_page(void) { return 0; }
 int pmm_free_page(uint64_t p) { (void)p; return -1; }
 int vmm_translate(uint64_t v, uint64_t* p) { (void)v; (void)p; return -1; }
+uint64_t vmm_space_create(void) { return 0; }
+int vmm_space_map(uint64_t r, uint64_t v, uint64_t p, uint64_t f) { (void)r; (void)v; (void)p; (void)f; return -1; }
+int vmm_space_take(uint64_t r, uint64_t v, uint64_t* p) { (void)r; (void)v; (void)p; return -1; }
+unsigned vmm_space_destroy(uint64_t r) { (void)r; return 0; }
 int immune_verify_self(void) { return 0; }
 uint32_t immune_antibody_count(void) { return 0; }
 uint32_t immune_quarantine_count(void) { return 0; }
@@ -130,6 +144,8 @@ static void reset(void) { outn = 0; out[0] = 0; sern = 0; serial[0] = 0; }
 int main(void) {
     feed("");                                           /* первый вызов показывает приглашение */
     CHECK(has("кира> "));
+    reset(); feed("memstat\n");
+    CHECK(has("memstat: free_kib=0 used_blocks=0 used_bytes=0 slab_pages=0 large_pages=0"));
     /* hw: профиль железа печатается командой, без запуска программ */
     hw_init(4, 8ULL * 1024 * 1024);
     spawned = -1; reset(); feed("hw\n");
@@ -259,6 +275,14 @@ int main(void) {
     reset(); fscall = 0; feed("write /a.txt hello world\r");
     CHECK(fscall && !strcmp(fscall, "fscmd_write") && !strcmp(fsarg, "/a.txt hello world"));
     reset(); fscall = 0; feed("ls\r"); CHECK(fscall && !strcmp(fscall, "fscmd_ls") && !fsarg[0]);
+    reset(); failed_usb = VFS_MAX - 1; feed("poweroff\n");
+    CHECK(flush_calls == VFS_MAX && visited_volumes == UINT64_MAX && block_flush_calls == 1);
+    CHECK(!poweroff_calls && has("/usb63") && has("отменено"));
+    reset(); failed_usb = -1; failed_block = 1; feed("reboot\n");
+    CHECK(!reboot_calls && has("write cache not flushed") && has("отменено"));
+    reset(); failed_block = 0; feed("poweroff\n"); feed("reboot\n");
+    CHECK(poweroff_calls == 1 && reboot_calls == 1 && block_flush_calls == 4 && flush_calls == 4 * VFS_MAX);
+    CHECK(!has("отменено"));
     /* каждая команда и каждый псевдоним из help находятся в таблице и выполняются (опасные тесты, останавливающие систему, пропускаются) */
     {
         static char helptext[16384];

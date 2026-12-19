@@ -134,6 +134,26 @@ static void spawn_burners(unsigned count, uint32_t seconds, thread_prio_t prio) 
     }
 }
 
+/* An inactive address space cannot leave live CPU translations on teardown. */
+static int self_test_vmm_lifecycle(void) {
+    uint64_t root = vmm_space_create();
+    if (!root) return 0;
+    uint64_t owned = pmm_alloc_page(), shared = pmm_alloc_page(), removed = pmm_alloc_page();
+    const uint64_t va = VMM_USER_BASE + PMM_PAGE_SIZE;
+    const uint64_t other = va + 2 * 1024 * 1024;
+    int owns = owned && vmm_space_map(root, va, owned, VMM_WRITE | VMM_NOEXEC) == 0;
+    int shares = shared && vmm_space_map(root, other, shared, VMM_WRITE | VMM_NOEXEC | VMM_SHARED) == 0;
+    int mapped = removed && vmm_space_map(root, other + PMM_PAGE_SIZE, removed, VMM_WRITE | VMM_NOEXEC) == 0;
+    uint64_t backing = 0;
+    int unmapped = mapped && vmm_space_take(root, other + PMM_PAGE_SIZE, &backing) == 0;
+    unsigned freed = vmm_space_destroy(root);
+    int ok = owns && shares && unmapped && backing == removed && freed == 1;
+    if (owned && !owns && pmm_free_page(owned) != 0) ok = 0;
+    if (shared && pmm_free_page(shared) != 0) ok = 0;
+    if (removed && (!mapped || unmapped) && pmm_free_page(removed) != 0) ok = 0;
+    return ok;
+}
+
 static void self_test_memory(void) {
     uart_print("\n[TEST] heap/PMM self-test...\n");
     heap_stats_t before, after;
@@ -142,18 +162,19 @@ static void self_test_memory(void) {
     enum { N = 64 };
     uint8_t* blk[N];
     unsigned sizes[N];
-    int ok = 1;
+    int made = 0;
 
     for (int i = 0; i < N; i++) {
         sizes[i] = (unsigned)((i * 37) % 500) + 1;
         blk[i] = (uint8_t*)kmalloc(sizes[i]);
-        if (!blk[i]) { ok = 0; break; }
+        if (!blk[i]) break;
+        made++;
         for (unsigned k = 0; k < sizes[i]; k++) blk[i][k] = (uint8_t)(i + k);
     }
-    // освобождаем сначала чётные, потом нечётные - проверка слияния блоков
+    int ok = made == N;
+    // Освобождаем только выданные блоки; порядок — сначала чётные, потом нечётные.
     for (int pass = 0; pass < 2; pass++) {
-        for (int i = pass; i < N; i += 2) {
-            if (!blk[i]) continue;
+        for (int i = pass; i < made; i += 2) {
             for (unsigned k = 0; k < sizes[i]; k++) {
                 if (blk[i][k] != (uint8_t)(i + k)) ok = 0; // данные не должны портиться соседями
             }
@@ -194,6 +215,7 @@ static void self_test_memory(void) {
     guard_ok = guard_ok && (vmm_translate(0x1000, &pa) == 0 && pa == 0x1000);
     uart_print(guard_ok ? "[TEST] VMM: PASS (NULL page unmapped, page 1 identity)\n\n"
                         : "[TEST] VMM: FAIL\n\n");
+    uart_print(self_test_vmm_lifecycle() ? "[TEST] VMM lifecycle: PASS\n" : "[TEST] VMM lifecycle: FAIL\n");
 }
 
 static const char* verdict_name(immune_verdict_t v) {
@@ -385,12 +407,24 @@ static void cmd_files(const char* a) {
     uart_print("[KIRA FILES] explorer: "); uart_print(w[0][0] ? w[0] : "(as before)"); uart_print(" | "); uart_print(w[1][0] ? w[1] : "(as before)"); uart_print("\n");
 }
 /* Выключение и перезагрузка: сначала опыт и кэши дисков, потом - машина. */
-static void power_prepare(void) {
+static int power_prepare(void) {
     uart_print("сохраняю опыт и данные дисков...\n");
     experience_save_now();
-    for (int i = 0; i < 4; i++) vfs_flush(i);
+    int failed = 0;
+    for (int i = 0; i < VFS_MAX; i++) {
+        int r = vfs_flush(i);
+        if (r != KFS_OK && r != KFS_ERR_NOFS) {
+            uart_print("[KIRA DISK] не удалось записать /usb"); uart_print_dec((uint64_t)i); uart_print("\n");
+            failed = 1;
+        }
+    }
     int bad = blk_flush_all();
-    if (bad) { uart_print("[KIRA DISK] write cache not flushed on "); uart_print_dec((uint64_t)bad); uart_print(" disk(s)\n"); }
+    if (bad) {
+        uart_print("[KIRA DISK] write cache not flushed on "); uart_print_dec((uint64_t)bad); uart_print(" disk(s)\n");
+        failed = 1;
+    }
+    if (failed) uart_print("Действие отменено: устраните ошибку записи и повторите команду.\n");
+    return !failed;
 }
 static void cmd_volume(const char* a) {
     while (a && *a == ' ') a++;
@@ -410,8 +444,8 @@ static void cmd_random(const char* a) {
     for (int i = 0; i < 16; i++) { uart_putchar("0123456789abcdef"[b[i] >> 4]); uart_putchar("0123456789abcdef"[b[i] & 15]); }
     uart_print("\n");
 }
-static void cmd_poweroff(const char* a) { (void)a; power_prepare(); platform_poweroff(); }
-static void cmd_reboot(const char* a) { (void)a; power_prepare(); platform_reboot(); }
+static void cmd_poweroff(const char* a) { (void)a; if (power_prepare()) platform_poweroff(); }
+static void cmd_reboot(const char* a) { (void)a; if (power_prepare()) platform_reboot(); }
 static void cmd_wasm(const char* a) {                       /* модуль WebAssembly - в интерпретаторе (Ring 3) */
     while (a && *a == ' ') a++;
     if (!a || *a != '/') { uart_print("wasm /путь/модуль.wasm: программа WebAssembly (одна для x86-64 и ARM64), модули - в /wasm\n"); return; }
@@ -427,6 +461,18 @@ static void cmd_exp(const char* a) { (void)a; experience_print(); }
 static void cmd_save(const char* a) {
     (void)a;
     if (experience_save_now() == 0) uart_print("[EXPERIENCE] saved.\n"); else uart_print("[EXPERIENCE] not saved (no disk or write error).\n");
+}
+/* Read-only accounting for service and regression diagnostics on both ISAs. */
+static void cmd_memstat(const char* a) {
+    (void)a;
+    heap_stats_t s;
+    heap_get_stats(&s);
+    uart_print("memstat: free_kib="); uart_print_dec(pmm_get_free_memory_kb());
+    uart_print(" used_blocks="); uart_print_dec(s.used_blocks);
+    uart_print(" used_bytes="); uart_print_dec(s.used_bytes);
+    uart_print(" slab_pages="); uart_print_dec(s.slab_pages);
+    uart_print(" large_pages="); uart_print_dec(s.large_pages);
+    uart_print("\n");
 }
 static void cmd_mem(const char* a) { (void)a; self_test_memory(); }
 static void cmd_immune(const char* a) { (void)a; immune_demo(); }
@@ -587,6 +633,7 @@ static void cmd_test(const char* a) {
 }
 
 static const cmd_t cmds[] = {
+    { "memstat",   0,   "точный учёт свободных страниц и кучи ядра", cmd_memstat },
     { "help",      'h', "список команд", cmd_help },
     { "clear",     0,   "очистить терминал (то же: Ctrl+L)", cmd_clear },
     { "status",    's', "время, память, куча, организм, иммунитет, APIC", cmd_status },

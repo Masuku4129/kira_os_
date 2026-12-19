@@ -72,9 +72,15 @@ static int bot(msc_t* m, const uint8_t* cb, int cblen, void* data, uint32_t len,
     return csw[12];
 }
 
+static int request_sense(msc_t* m, uint8_t s[18]) {
+    uint8_t cb[6] = { 0x03, 0, 0, 0, 18, 0 };
+    mset(s, 0, 18);
+    return bot(m, cb, 6, s, 18, 1);
+}
+
 static int sense(msc_t* m, uint8_t* key, uint8_t* asc) {
-    uint8_t cb[6] = { 0x03, 0, 0, 0, 18, 0 }, s[18]; mset(s, 0, sizeof s);
-    int r = bot(m, cb, 6, s, 18, 1);
+    uint8_t s[18];
+    int r = request_sense(m, s);
     *key = s[2] & 15; *asc = s[12];
     return r;
 }
@@ -165,8 +171,21 @@ static int sync_fn(void* a) {
     msc_t* m = (msc_t*)a;
     if (m->gone) return -1;
     uint8_t cb[10] = { 0x35 };
-    bot(m, cb, 10, 0, 0, 0);                                           /* не все флешки умеют - не ошибка */
-    return 0;
+    int r = bot(m, cb, 10, 0, 0, 0);
+    if (r <= 0) return r;
+    uint8_t s[18];
+    if (request_sense(m, s) != 0 || m->got < 8) return -1;
+    /* Preserve compatibility only for current ILLEGAL REQUEST / INVALID COMMAND
+       OPERATION CODE (05/20/00), never deferred or truncated sense data. */
+    switch (s[0] & 0x7f) {
+    case 0x70:
+        if (m->got >= 14 && s[7] >= 6 && (s[2] & 15) == 5 && s[12] == 0x20 && s[13] == 0) return 0;
+        break;
+    case 0x72:
+        if ((s[1] & 15) == 5 && s[2] == 0x20 && s[3] == 0) return 0;
+        break;
+    }
+    return -1;
 }
 static int blk_fl(blk_dev_t* b) { msc_t* m = (msc_t*)b->priv; return m->gone ? -1 : usb_call(sync_fn, m); }
 
@@ -190,7 +209,7 @@ static void mount(msc_t* m) {
         for (const char* p = m->product; *p && k < 46; p++) desc[k++] = *p;
         desc[k] = 0;
         m->vol = vfs_mount_fat_ro(&m->fat, desc);
-        if (m->vol < 0) { usb_log("[KIRA USB] storage: no free mount point (4 volumes max)\n"); return; }
+        if (m->vol < 0) { usb_log("[KIRA USB] storage: no free mount point\n"); return; }
         usb_log("[KIRA USB] storage: FAT"); usb_log_dec((uint64_t)m->fat.type);
         if (m->fat.label[0]) { usb_log(" '"); usb_log(m->fat.label); usb_log("'"); }
         usb_log(" mounted at /usb"); usb_log_dec((uint64_t)m->vol); usb_log("\n");
@@ -247,7 +266,6 @@ void msc_detach(usb_dev_t* d) {
         if (!m->used || m->dev != d || m->gone) continue;
         m->gone = 1;                                                   /* новые операции - сразу ошибка */
         if (d->hc->pipe_close) { d->hc->pipe_close(d->hc, m->in); d->hc->pipe_close(d->hc, m->out); }
-        if (m->vol >= 0) { usb_log("[KIRA USB] storage removed: /usb"); usb_log_dec((uint64_t)m->vol); usb_log(" unmounted\n"); }
         msc_poll();
     }
 }
@@ -257,7 +275,12 @@ void msc_poll(void) {
     for (int i = 0; i < USB_MAX_MSC; i++) {
         msc_t* m = &mscs[i];
         if (!m->used || !m->gone) continue;
-        if (m->vol >= 0 && vfs_unmount_try(m->vol) != 0) continue;
+        int r = vfs_unmount_try_owned(m->vol, &m->fat);
+        if (r < 0) continue;
+        if (r > 0) {
+            char name[8]; vfs_mount_name(m->vol, name);
+            usb_log("[KIRA USB] storage removed: /"); usb_log(name); usb_log(" unmounted\n");
+        }
         m->vol = -1; m->used = 0;
     }
 }
@@ -267,7 +290,10 @@ void msc_print(void (*out)(const char*)) {
         msc_t* m = &mscs[i];
         if (!m->used || m->gone) continue;
         out("  накопитель: "); out(m->vendor); out(" "); out(m->product);
-        if (m->vol >= 0) { char p[8] = { ' ', '/', 'u', 's', 'b', (char)('0' + m->vol), 0 }; out(" ->"); out(p); }
+        if (vfs_owns_mount(m->vol, &m->fat)) {
+            char name[8]; vfs_mount_name(m->vol, name);
+            out(" -> /"); out(name);
+        }
         else out(" (тома FAT нет)");
         out("\n");
     }

@@ -37,9 +37,13 @@ static uint8_t* mk_mbi(uint64_t at, int with_mmap){
         struct E{uint64_t a,l;uint32_t t,r;} ents[]={
             {0,0x9FC00,1,0},{0x9FC00,0x60400,2,0},{0x100000,0x1FF00000ULL,1,0},
             {0x20000000ULL,0x100000,2,0},{0x100000000ULL,0x40000000ULL,1,0}};
-        uint32_t sz=16+sizeof ents;
+        /* The next-fit preference lies in the middle of this usable RAM range. */
+        const struct E narrow = { 0x1000000ULL - 4 * PMM_PAGE_SIZE, 8 * PMM_PAGE_SIZE, 1, 0 };
+        uint32_t sz = 16 + (with_mmap == 2 ? sizeof narrow : sizeof ents);
         *(uint32_t*)p=6; *(uint32_t*)(p+4)=sz; *(uint32_t*)(p+8)=24; *(uint32_t*)(p+12)=0;
-        memcpy(p+16,ents,sizeof ents); p+=(sz+7)&~7u;
+        if (with_mmap == 2) memcpy(p + 16, &narrow, sizeof narrow);
+        else memcpy(p + 16, ents, sizeof ents);
+        p += (sz + 7) & ~7u;
     }
     *(uint32_t*)p=0; *(uint32_t*)(p+4)=8; p+=8;
     *(uint32_t*)m=(uint32_t)(p-m);
@@ -170,6 +174,17 @@ int main(void){
         CHECK(pmm_free_page(0x100000000ULL + (9ULL<<20)) == -1);                 // за добавленной частью
         CHECK(pmm_free_page(0x140000000ULL) == -1);
     }
+    munmap(m, 4096);
+    m = mk_mbi(mbi_addr, 2);
+    CHECK(pmm_init(0x36D76289UL, mbi_addr) == 0);
+    uint32_t narrow_kb = pmm_get_free_memory_kb();
+    CHECK(narrow_kb == 32);
+    uint64_t narrow_run = pmm_alloc_contiguous(8);
+    CHECK(narrow_run == 0x1000000ULL - 4 * PMM_PAGE_SIZE);
+    CHECK(pmm_get_free_memory_kb() == narrow_kb - 32);
+    if (narrow_run) CHECK(pmm_free_contiguous(narrow_run, 8) == 0);
+    CHECK(pmm_get_free_memory_kb() == narrow_kb);
+    munmap(m, 4096);
     printf("%s\n--- log ---\n%.*s", fails?"FAILED":"ALL PMM TESTS PASSED",(int)outlen,outbuf);
     return fails!=0;
 }

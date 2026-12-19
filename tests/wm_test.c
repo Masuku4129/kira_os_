@@ -251,6 +251,33 @@ int main(void) {
         CHECK(wm_launcher_count() == 0); wm_launcher_toggle();
         frame();
     }
+    /* Длинный Launcher: частичный кадр совпадает с полной отрисовкой,
+       видимый список прокручивается вслед за выделением и целиком стирается. */
+    {
+        static char labels[12][8];
+        static char tags[12][8];
+        wm_side_item_t more[12];
+        for (int i = 0; i < 12; i++) {
+            snprintf(labels[i], sizeof labels[i], "Item %02d", i);
+            snprintf(tags[i], sizeof tags[i], "app%02d", i);
+            more[i] = (wm_side_item_t){ labels[i], tags[i], TH_TEXT, ICON_TERMINAL, 0 };
+        }
+        wm_side_set(more, 12); frame();
+        wm_launcher_toggle();
+        CHECK(wm_launcher_count() == 12);
+        same_as_full(&scr, "launcher: opening a long list");
+        const int row_x = (scr.w + 560) / 2 - 36;
+        const int row_y = WM_TOP_H + 60 + 62 + 7 * 36 + 16;
+        uint32_t idle_row = px(&scr, row_x, row_y);
+        for (int i = 0; i < 11; i++) wm_launcher_key(KEY_DOWN, 0);
+        frame();
+        CHECK(px(&scr, row_x, row_y) != idle_row);
+        same_as_full(&scr, "launcher: scrolled selection");
+        launches = 0; wm_launcher_key(KEY_ENTER, 0);
+        CHECK(!wm_launcher_active() && launches == 1 && last_launch == 11);
+        same_as_full(&scr, "launcher: close after selecting item 12");
+        wm_side_set(side, 3); frame();
+    }
     /* подсказка под курсором над значком рисуется */
     move_to(sx0, sy0, 0);
     CHECK(wm_compose(&x, &y, &w, &h) && x == 0 && w > WM_SIDE_W);

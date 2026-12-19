@@ -171,7 +171,7 @@ static int fsinfo_store(fat_vol_t* v) {
 int fat_flush(fat_vol_t* v) {
     int r = fsec_flush(v); if (r) return r;
     r = fsinfo_store(v); if (r) return r;
-    if (v->dev->flush) v->dev->flush(v->dev);
+    if (v->dev->flush && v->dev->flush(v->dev)) return KFS_ERR_IO;
     return 0;
 }
 

@@ -161,12 +161,17 @@ int vmm_space_map(uint64_t root, uint64_t va, uint64_t pa, uint64_t flags) {
     return 0;
 }
 
-int vmm_space_unmap(uint64_t root, uint64_t va) {
+int vmm_space_take(uint64_t root, uint64_t va, uint64_t* physical_addr) {
     if (!user_va(va)) return -1;
     uint64_t* e = pte(root, va, 0);
     if (!e || !(*e & PTE_VALID)) return -1;
+    if (physical_addr) *physical_addr = *e & PTE_ADDR;
     *e = 0;
     return 0;                                                      /* сброс TLB - vmm_tlb_shootdown вызывающего */
+}
+
+int vmm_space_unmap(uint64_t root, uint64_t va) {
+    return vmm_space_take(root, va, 0);
 }
 
 /* TLBI с суффиксом IS рассылается всем ядрам аппаратно - межъядерные прерывания не нужны. */

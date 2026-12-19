@@ -151,7 +151,11 @@ def main():
     if report["runtime_library_candidates"] or report["dynamic_dependency_count"]:
         print("image audit: FAIL - unexpected runtime library/dependency candidate")
         return 1
-    print("image audit: PASS - no shared/static kernel or userland libraries and no ELF dynamic dependencies; GRUB remains a separate boot-chain dependency")
+    print("image audit: PASS - no shared/static kernel or userland libraries and no ELF dynamic dependencies")
+    if report["grub_bundled_in_iso"]:
+        print("image audit: GRUB files detected in the ISO tree (boot path not verified here)")
+    else:
+        print("image audit: GRUB files not detected in the ISO tree (boot path not verified here)")
     return 0
 
 

@@ -481,6 +481,13 @@ void app_monitor_draw(surface_t* s, const mind_view_t* v, uint32_t threads) {
 #define ROW0     46              /* первая строка списка от верха панели */
 #define BTN_W    104
 #define BTN_Y    5
+#define GRID_X 156
+#define GRID_Y 82
+#define GRID_COLS 5
+#define GRID_CELL_W ((APP_FILES_W - GRID_X - 20) / GRID_COLS)
+#define GRID_CELL_H 87
+#define PLACE_Y 82
+#define PLACE_H 32
 
 static const ui_key_t fkeys[9] = {
     { "F1", "Помощь", TH_BLUE }, { "F2", "Имя", TH_CYAN }, { "F3", "Вид", TH_CYAN }, { "F4", "Закреп.", TH_PURPLE },
@@ -488,7 +495,14 @@ static const ui_key_t fkeys[9] = {
     { "F9", "Служеб.", TH_BLUE },
 };
 
-int app_files_hit(const exp_view_t* e, int x, int y, app_hit_t* h) {
+static const char* const places[] = { "/", "/data", "/bin", "/wasm" };
+static const char* const place_labels[] = { "Диски и папки", "Личные файлы", "Программы", "Модули WASM" };
+
+const char* app_files_place(int index) {
+    return index >= 0 && (unsigned)index < sizeof places / sizeof places[0] ? places[index] : 0;
+}
+
+int app_files_hit(const exp_view_t* e, int x, int y, int grid, app_hit_t* h) {
     h->kind = APP_HIT_NONE; h->panel = 0; h->row = 0;
     if (e->fm.mode != FM_MODE_NORMAL) return h->kind;
     if (y >= KEYS_Y) { int i = ui_keybar_hit(APP_FILES_W, 9, x); if (i >= 0) { h->kind = APP_HIT_KEY; h->row = i; } return h->kind; }
@@ -496,6 +510,31 @@ int app_files_hit(const exp_view_t* e, int x, int y, app_hit_t* h) {
         int rx = APP_FILES_W - TH_GAP - BTN_W;
         if (x >= rx && x < rx + BTN_W) h->kind = APP_HIT_REFRESH;
         else if (x >= rx - 8 - BTN_W && x < rx - 8) h->kind = APP_HIT_HIDDEN;
+        else if (x >= rx - 2 * (BTN_W + 8) && x < rx - BTN_W - 16) h->kind = APP_HIT_LAYOUT;
+        return h->kind;
+    }
+    if (grid) {
+        const int active = e->fm.active;
+        const fm_panel_t* panel = &e->fm.p[active];
+        h->panel = active;
+        if (x >= TH_GAP && x < GRID_X - 10 && y >= PLACE_Y) {
+            int place = (y - PLACE_Y) / PLACE_H;
+            if (app_files_place(place)) { h->kind = APP_HIT_PLACE; h->row = place; }
+            else if (place == 5 || place == 6) { h->kind = APP_HIT_PANEL; h->panel = place - 5; }
+            return h->kind;
+        }
+        if (x >= APP_FILES_W - 19 && x < APP_FILES_W - 7 && y >= GRID_Y && y < STAT_Y - 10 &&
+            panel->n > FM_ROWS) {
+            h->kind = APP_HIT_SCROLL;
+            h->row = y < (GRID_Y + STAT_Y - 10) / 2 ? -1 : 1;
+            return h->kind;
+        }
+        if (x >= GRID_X && x < GRID_X + GRID_COLS * GRID_CELL_W &&
+            y >= GRID_Y && y < GRID_Y + 4 * GRID_CELL_H) {
+            int i = ((y - GRID_Y) / GRID_CELL_H) * GRID_COLS + (x - GRID_X) / GRID_CELL_W;
+            h->row = panel->top + i;
+            h->kind = i < FM_ROWS && h->row < (int)panel->n ? APP_HIT_ROW : APP_HIT_PANEL;
+        }
         return h->kind;
     }
     for (int p = 0; p < 2; p++) {
@@ -703,7 +742,67 @@ static void draw_dialog(surface_t* s, const fm_t* f) {
     }
 }
 
-void app_files_draw(surface_t* s, const exp_view_t* e, const app_hit_t* hover, int drop_panel, const char* status, int pinned) {
+static void draw_file_grid(surface_t* s, const exp_view_t* e, const app_hit_t* hover) {
+    const int active = e->fm.active;
+    const fm_panel_t* panel = &e->fm.p[active];
+    ui_round_rect(s, TH_GAP, PY, GRID_X - 2 * TH_GAP, PH, 12, TH_BAR0, 255);
+    ui_text_bold(s, 22, PY + 15, "Места", TH_TEXT);
+    for (unsigned i = 0; i < sizeof places / sizeof places[0]; i++) {
+        const int selected = hit_eq(hover, APP_HIT_PLACE, active, (int)i);
+        ui_button(s, 16, PLACE_Y + (int)i * PLACE_H, GRID_X - 32, 27,
+                  place_labels[i], TH_SPATIAL_ACCENT, selected, 0);
+    }
+    for (int i = 0; i < 2; i++)
+        ui_button(s, 16, PLACE_Y + (5 + i) * PLACE_H, GRID_X - 32, 27,
+                  i ? "Правая панель" : "Левая панель", TH_SPATIAL_ACCENT,
+                  hit_eq(hover, APP_HIT_PANEL, i, 0), active == i);
+    ui_text_fit(s, GRID_X + 8, PY + 16, panel->path, APP_FILES_W - GRID_X - 28, TH_TEXT);
+    for (int i = 0; i < FM_ROWS && i < 4 * GRID_COLS && panel->top + i < (int)panel->n; i++) {
+        const int row = panel->top + i;
+        const fm_ent_t* entry = &panel->e[row];
+        const int x = GRID_X + (i % GRID_COLS) * GRID_CELL_W;
+        const int y = GRID_Y + (i / GRID_COLS) * GRID_CELL_H;
+        const int selected = row == panel->cur;
+        const int hovered = hit_eq(hover, APP_HIT_ROW, active, row);
+        int icon; uint32_t color;
+        kind_icon(entry->kind, vol_of(e, panel, entry) >= 0, entry->name, &icon, &color);
+        if (entry->kind == FM_KIND_DIR && color == TH_AMBER) {
+            static const uint32_t accents[] = {TH_SPATIAL_ACCENT, TH_PURPLE, TH_GREEN, TH_PINK, TH_BLUE, TH_AMBER};
+            color = accents[(unsigned)row % (sizeof accents / sizeof accents[0])];
+        }
+        if (selected || hovered)
+            ui_round_rect(s, x + 3, y + 3, GRID_CELL_W - 8, GRID_CELL_H - 9, 12,
+                          TH_SPATIAL_ACCENT, selected ? 52 : 25);
+        if (selected)
+            ui_round_frame(s, x + 3, y + 3, GRID_CELL_W - 8, GRID_CELL_H - 9, 12, TH_SPATIAL_FOCUS, 190);
+        const int cx = x + GRID_CELL_W / 2;
+        if (entry->kind == FM_KIND_PROG) {
+            ui_round_rect(s, cx - 25, y + 9, 50, 45, 10, TH_SPATIAL_ACCENT, selected ? 42 : 22);
+            icon_draw_app(s, cx, y + 31, 24, dock_icon(entry->name), selected);
+        } else {
+            ui_round_rect(s, cx - 25, y + 9, 50, 45, 10, color, 48);
+            icon_draw(s, cx, y + 31, 35, icon, color, 1);
+        }
+        int tw = gfx_text_width(entry->name);
+        if (tw > GRID_CELL_W - 16) tw = GRID_CELL_W - 16;
+        ui_text_fit(s, cx - tw / 2, y + 59, entry->name, GRID_CELL_W - 16, TH_TEXT);
+        if (entry->mark) {
+            gfx_line(s, x + 10, y + 14, x + 14, y + 18, TH_GREEN);
+            gfx_line(s, x + 14, y + 18, x + 21, y + 10, TH_GREEN);
+        }
+    }
+    if (!panel->n) ui_text_fit(s, GRID_X + 8, GRID_Y + 15, "Папка пуста", APP_FILES_W - GRID_X - 28, TH_TEXT_DIM);
+    if (panel->n > FM_ROWS) {
+        const int track = STAT_Y - 10 - GRID_Y;
+        int thumb = track * FM_ROWS / (int)panel->n;
+        if (thumb < 14) thumb = 14;
+        int y = GRID_Y + (track - thumb) * panel->top / ((int)panel->n - FM_ROWS);
+        ui_round_rect(s, APP_FILES_W - 17, GRID_Y, 7, track, 3, TH_TRACK, 255);
+        ui_round_rect(s, APP_FILES_W - 17, y, 7, thumb, 3, TH_SPATIAL_ACCENT, 210);
+    }
+}
+
+void app_files_draw(surface_t* s, const exp_view_t* e, const app_hit_t* hover, int drop_panel, const char* status, int pinned, int grid) {
     gfx_fill(s, TH_CONTENT);
     char t[200]; int p;
     icon_draw(s, 24, 18, 20, ICON_FOLDER, TH_AMBER, 0);
@@ -713,12 +812,17 @@ void app_files_draw(surface_t* s, const exp_view_t* e, const app_hit_t* hover, i
         p = cat(t, p, " · объектов "); p = cat_u(t, p, e->files);
         if (e->nvol) { p = cat(t, p, " · флешек "); p = cat_u(t, p, e->nvol); if (e->rovol) { p = cat(t, p, " · только чтение "); cat_u(t, p, e->rovol); } }
     } else cat(t, 0, "Диск с KiraFS не подключён: проводнику нечего показать");
-    ui_text_fit(s, 42, 10, t, APP_FILES_W - 42 - 2 * BTN_W - 40, e->mounted ? TH_TEXT_DIM : TH_AMBER);
+    ui_text_fit(s, 42, 10, t, APP_FILES_W - 42 - 3 * BTN_W - 40, e->mounted ? TH_TEXT_DIM : TH_AMBER);
     int rx = APP_FILES_W - TH_GAP - BTN_W;
     ui_button(s, rx, BTN_Y, BTN_W, 26, "обновить", TH_CYAN, hover && hover->kind == APP_HIT_REFRESH, 0);
     ui_button(s, rx - 8 - BTN_W, BTN_Y, BTN_W, 26, e->fm.show_hidden ? "служеб.: да" : "служеб.: нет", TH_BLUE, hover && hover->kind == APP_HIT_HIDDEN, e->fm.show_hidden);
-    draw_panel(s, e, 0, hover, drop_panel);
-    draw_panel(s, e, 1, hover, drop_panel);
+    ui_button(s, rx - 2 * (BTN_W + 8), BTN_Y, BTN_W, 26, grid ? "Две панели" : "Плитки",
+              TH_SPATIAL_ACCENT, hover && hover->kind == APP_HIT_LAYOUT, grid);
+    if (grid) draw_file_grid(s, e, hover);
+    else {
+        draw_panel(s, e, 0, hover, drop_panel);
+        draw_panel(s, e, 1, hover, drop_panel);
+    }
 
     /* полоса состояния: итог операции или сведения о строке под курсором */
     const fm_t* f = &e->fm;

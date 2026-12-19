@@ -428,7 +428,7 @@ static int start(const char* name, const pci_dev_t* d, const char* args) {
     b->pid = (uint32_t)pid;
     b->started_at = timer_get_ticks(); b->floor_pending = 1;
     /* строка собирается целиком и печатается одним вызовом: драйвер уже работает и пишет в тот же порт */
-    char ln[320]; unsigned n = 0;
+    char ln[UART_RECORD_MAX]; unsigned n = 0;
     #define LN_ADD(str) do { const char* _s = (str); while (*_s && n < sizeof ln - 1) ln[n++] = *_s++; } while (0)
     static const char hx[] = "0123456789abcdef";
     char bdf[10] = { hx[d->bus >> 4], hx[d->bus & 15], ':', hx[d->dev >> 4], hx[d->dev & 15], '.', (char)('0' + (d->fn & 7)), 0 };
@@ -441,9 +441,10 @@ static int start(const char* name, const pci_dev_t* d, const char* args) {
     for (uint32_t bit = 1; bit; bit <<= 1) if ((granted & bit) && (bit & CAP_DRIVER_)) { LN_ADD(" "); LN_ADD(caps_bit_name(bit)); }
     if (!(granted & CAP_DRIVER_)) LN_ADD(" -");
     LN_ADD(p.auth == KDRV_AUTH_PUBLISHER ? ", подпись издателя Ed25519 подтверждена" : ", издатель не подтверждён (локально)");
-    LN_ADD(b->irq_on ? ", прерывание MSI включено" : (granted & CAP_IRQ) ? ", прерывания у устройства нет" : ""); LN_ADD("\n");
+    LN_ADD(b->irq_on ? ", прерывание MSI включено" : (granted & CAP_IRQ) ? ", прерывания у устройства нет" : "");
     #undef LN_ADD
-    ln[n] = 0; uart_print(ln);
+    ln[n++] = '\n';
+    uart_print_record(ln, n);
     life_note("drv-start", name, pid);
     return pid;
 }

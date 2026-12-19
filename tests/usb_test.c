@@ -126,7 +126,70 @@ static int typed(const char* want) {
 static int img_read(blk_dev_t* d, uint64_t l, uint32_t c, void* o) { memcpy(o, (uint8_t*)d->priv + l * 512, (size_t)c * 512); return 0; }
 static void key(mdev_t* k, uint8_t usage) { uint8_t r[8] = { 0, 0, usage }, z[8] = { 0 }; mdev_report(k, r, 8); mdev_report(k, z, 8); }
 
+/* One immutable FAT16 image, 64 independent mount states. */
+static int count_mount_names(void* ctx, const char* name, const kfs_stat_t* st) {
+    unsigned* mask = ctx;
+    if (st->type == KFS_DIR && !strcmp(name, "usb10")) *mask |= 1;
+    if (st->type == KFS_DIR && !strcmp(name, "usb63")) *mask |= 2;
+    return 0;
+}
+
+static void vfs_many_mounts(void) {
+    static fat_vol_t volumes[VFS_MAX];
+    blk_dev_t disk = { .sectors = MSTICK_SECTORS, .read = img_read, .priv = mstick_image() };
+    for (int i = 0; i < VFS_MAX; i++) {
+        CHECK(fat_mount(&volumes[i], &disk, 2048, MSTICK_SECTORS - 2048) == 0);
+        CHECK(vfs_mount_fat_ro(&volumes[i], "test") == i);
+    }
+    CHECK(vfs_mount_fat_ro(&volumes[0], "extra") == -1);
+    vfs_info_t found[VFS_MAX];
+    CHECK(vfs_mounts(found, VFS_MAX) == VFS_MAX);
+    CHECK(!strcmp(found[4].name, "usb4") && !strcmp(found[9].name, "usb9"));
+    CHECK(!strcmp(found[10].name, "usb10") && !strcmp(found[63].name, "usb63"));
+    unsigned mask = 0;
+    CHECK(vfs_list("/", count_mount_names, &mask) == 0 && mask == 3);
+    kfs_stat_t st;
+    CHECK(vfs_stat("/usb10", &st) == 0 && st.type == KFS_DIR);
+    char file[12];
+    CHECK(vfs_read("/usb63/hello.txt", 0, file, sizeof file) == sizeof file && !memcmp(file, "privet, kira", sizeof file));
+    CHECK(vfs_stat("/usb64", &st) == KFS_ERR_NOFS && vfs_stat("/usb01", &st) == KFS_ERR_NOFS);
+    CHECK(vfs_unlink("/usb10") == KFS_ERR_INVAL);
+    vfs_unmount(10);
+    CHECK(vfs_stat("/usb10", &st) == KFS_ERR_NOFS && vfs_stat("/usb1", &st) == 0);
+    for (int i = 0; i < VFS_MAX; i++) if (i != 10) vfs_unmount(i);
+    CHECK(vfs_mounts(found, VFS_MAX) == 0);
+    puts("vfs: all 64 decimal mount names, routing, and independent unmount passed");
+}
+
+/* A failed block flush must not be reported as a successful read-only transition. */
+static int flush_status, flush_calls;
+static int img_flush(blk_dev_t* d) { (void)d; flush_calls++; return flush_status; }
+static void vfs_flush_failure(void) {
+    static fat_vol_t vol;
+    blk_dev_t disk = { .sectors = MSTICK_SECTORS, .read = img_read, .flush = img_flush, .priv = mstick_image() };
+    CHECK(fat_mount(&vol, &disk, 2048, MSTICK_SECTORS - 2048) == 0);
+    CHECK(vfs_mount_fat(&vol, "flush test") == 0);
+    uint32_t gen = vfs_generation();
+    flush_status = -1; flush_calls = 0;
+    CHECK(vfs_flush(0) == KFS_ERR_IO && flush_calls == 1);
+    CHECK(vfs_set_read_only(0, 1) == KFS_ERR_IO && flush_calls == 2);
+    CHECK(vfs_unmount_sync(0) == KFS_ERR_IO && flush_calls == 3);
+    vfs_info_t info;
+    CHECK(vfs_mounts(&info, 1) == 1 && !info.read_only && vfs_generation() == gen);
+    flush_status = 0;
+    CHECK(vfs_set_read_only(0, 1) == 0 && flush_calls == 4);
+    CHECK(vfs_mounts(&info, 1) == 1 && info.read_only && vfs_generation() != gen);
+    CHECK(vfs_flush(0) == 0 && flush_calls == 4);
+    CHECK(vfs_unmount_sync(0) == 0 && flush_calls == 4 && vfs_mounts(&info, 1) == 0);
+    CHECK(vfs_unmount_sync(0) == KFS_ERR_NOFS);
+    CHECK(vfs_mount_fat(&vol, "flush test") == 0);
+    CHECK(vfs_unmount_sync(0) == 0 && flush_calls == 5 && vfs_mounts(&info, 1) == 0);
+    puts("vfs: block flush failure is returned and can be retried");
+}
+
 int main(void) {
+    vfs_many_mounts();
+    vfs_flush_failure();
     input_init();
     static mdev_t kbd, tab, hub, fshub, kbd2, kbd3, stick, ro, empty;
 
@@ -225,6 +288,44 @@ int main(void) {
         CHECK(fat_read(&v2, "/hello.txt", 0, verify, sizeof verify) == 12 &&
               !strcmp(verify, "privet, kira"));
     }
+
+    /* A real VFS flush goes through FAT, BOT and REQUEST SENSE. */
+    CHECK(vfs_set_read_only(0, 0) == 0);
+    CHECK(vfs_flush(0) == 0);
+    stick.sync_key = 3; stick.sync_asc = 0x0C;                           /* medium write error */
+    CHECK(vfs_flush(0) == KFS_ERR_IO && vfs_set_read_only(0, 1) == KFS_ERR_IO);
+    CHECK(vfs_mounts(vi, 4) == 1 && !vi[0].read_only);
+    stick.sync_key = 5; stick.sync_asc = 0x20;                           /* unsupported opcode */
+    CHECK(vfs_flush(0) == 0);
+    stick.sense_format = 0x72;                                          /* current descriptor format */
+    CHECK(vfs_flush(0) == 0);
+    stick.sense_format = 0x73;                                          /* deferred, not this opcode */
+    CHECK(vfs_flush(0) == KFS_ERR_IO);
+    stick.sense_format = 0; stick.sense_short = 1;
+    CHECK(vfs_flush(0) == KFS_ERR_IO);                                   /* qualifier absent */
+    stick.sense_short = 0; stick.sync_phase_err = 1;
+    CHECK(vfs_flush(0) == KFS_ERR_IO);
+    stick.sync_phase_err = 0; stick.sync_key = 0; stick.sync_asc = 0;
+    CHECK(vfs_flush(0) == 0 && vfs_set_read_only(0, 1) == 0);             /* recovery and retry */
+    puts("usbmsc: cache flush propagates medium, deferred and transport errors");
+
+    /* A manually unmounted drive may remain connected while the slot is reused. */
+    CHECK(vfs_unmount_sync(0) == 0);
+    static fat_vol_t replacement;
+    blk_dev_t replacement_disk = { .sectors = MSTICK_SECTORS, .read = img_read, .priv = img };
+    CHECK(fat_mount(&replacement, &replacement_disk, 2048, MSTICK_SECTORS - 2048) == 0);
+    CHECK(vfs_mount_fat_ro(&replacement, "replacement") == 0);
+    uint32_t previous_gen = vfs_generation();
+    mhub_unplug(&hub, 2);
+    spin(3);
+    CHECK(msc_count() == 0 && vfs_generation() == previous_gen);
+    CHECK(vfs_mounts(vi, 4) == 1 && !strcmp(vi[0].desc, "replacement"));
+    CHECK(vfs_read("/usb0/hello.txt", 0, buf, 12) == 12);
+    vfs_unmount(0);
+    mdev_stick(&stick, img, MSTICK_SECTORS, 1);
+    mhub_plug(&hub, 2, &stick);
+    spin(3);
+    CHECK(msc_count() == 1);
 
     /* ---- извлечение: флешку вынули из хаба ---- */
     mhub_unplug(&hub, 2);

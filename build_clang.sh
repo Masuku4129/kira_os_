@@ -7,7 +7,7 @@
 #   ./build_clang.sh --no-run   только собрать
 #   ./build_clang.sh --vnc --xhci --hub --flash   собрать и запустить с USB-хабом и флешкой (см. run_qemu.sh)
 #   ./build_clang.sh --android  собрать и положить kira.iso и kira_disk.img в Download телефона (для Limbo x86):
-#                               диск в Download обновляется на месте - /bin новый, опыт (/var) и файлы программ (/data) сохраняются.
+#                               диск в Download заменяется после успешного обновления копии; /var и /data сохраняются.
 #                               Папку можно задать: KIRA_OUT=/путь ./build_clang.sh --android
 set -e
 
@@ -165,6 +165,7 @@ ROOTS_N=$([ -n "$ROOTS_SRC" ] && tools/pem2der "$ROOTS_SRC" tools/roots.der)
 [ -n "$ROOTS_N" ] && echo "[*] Корневые сертификаты: $ROOTS_N из $ROOTS_SRC" || echo "[!] Связки корневых сертификатов нет (пакет ca-certificates): fetch https откажется проверять сервер"
 [ -n "$ROOTS_N" ] && tools/kfstool kira.disk put /etc/ssl/roots.der tools/roots.der
 tools/kfstool kira.disk put /etc/ssl/drivers.index drivers/index.txt
+python3 tools/put_spatial_wallpaper.py kira.disk
 # Семя опыта Разума (получено в QEMU workflow mind-train): стартовые веса предвидения и подсказки по рычагам, если своего опыта на диске нет
 [ -f data/mind_seed.bin ] && tools/kfstool kira.disk put /etc/mind_seed.bin data/mind_seed.bin >/dev/null
 
@@ -189,17 +190,20 @@ OBJ="$OBJ interrupts.o context.o ap_tramp.o uaccess_s.o"
 echo "[*] Линковка..."
 ld.lld -T $ARCH/linker.ld -nostdlib -z max-page-size=0x1000 $OBJ -o kira.bin
 
+INITRD=
+if [[ -n "${KIRA_INITRD:-}" ]]; then
+    [[ -s "$KIRA_INITRD" ]] || { echo "[!] KIRA_INITRD is missing or empty"; exit 1; }
+    INITRD="$KIRA_INITRD"
+elif [[ -s "$PWD/initrd.img" ]]; then
+    INITRD="$PWD/initrd.img"
+fi
+
 if command -v nasm >/dev/null 2>&1; then
     echo "[*] Собственный BIOS-загрузчик (без GRUB): kira-bios.img"
     nasm -f bin arch/x86_64/bios/stage1.asm -o bios-stage1.bin && nasm -f bin -w+all arch/x86_64/bios/stage2.asm -o bios-stage2.bin || { echo "[!] BIOS stage build failed"; exit 1; }
-    if [[ -n "${KIRA_INITRD:-}" ]]; then
-        [[ -s "$KIRA_INITRD" ]] || { echo "[!] KIRA_INITRD is missing or empty"; exit 1; }
-        python3 tools/mkbios.py bios-stage1.bin bios-stage2.bin kira.bin kira-bios.img "$KIRA_INITRD"
-    elif [[ -s "$PWD/initrd.img" ]]; then
-        python3 tools/mkbios.py bios-stage1.bin bios-stage2.bin kira.bin kira-bios.img "$PWD/initrd.img"
-    else
-        python3 tools/mkbios.py bios-stage1.bin bios-stage2.bin kira.bin kira-bios.img
-    fi
+    module=()
+    [[ -z "$INITRD" ]] || module+=("$INITRD")
+    python3 tools/mkbios.py bios-stage1.bin bios-stage2.bin kira.bin kira-bios.img "${module[@]}"
 fi
 
 UEFI_DIR=
@@ -234,9 +238,9 @@ rm -rf isodir kira.iso kira-grub.iso
 if command -v nasm >/dev/null 2>&1 && command -v xorriso >/dev/null 2>&1; then
     # Основной образ - с собственным загрузчиком (BIOS и, если собран, UEFI), без GRUB.
     if [ -n "$UEFI_DIR" ] && [ -s "$UEFI_DIR/EFI/BOOT/BOOTX64.EFI" ]; then
-        tools/mkiso_own.sh kira.bin kira.iso "$UEFI_DIR/EFI/BOOT/BOOTX64.EFI" "$UEFI_DIR/EFI/KIRA/KIRA.ELF" || { echo "[!] kira.iso (свой загрузчик) не собран"; exit 1; }
+        tools/mkiso_own.sh kira.bin kira.iso "$UEFI_DIR/EFI/BOOT/BOOTX64.EFI" "$UEFI_DIR/EFI/KIRA/KIRA.ELF" "$INITRD" || { echo "[!] kira.iso (свой загрузчик) не собран"; exit 1; }
     else
-        tools/mkiso_own.sh kira.bin kira.iso || { echo "[!] kira.iso (свой загрузчик) не собран"; exit 1; }
+        tools/mkiso_own.sh kira.bin kira.iso "" "" "$INITRD" || { echo "[!] kira.iso (свой загрузчик) не собран"; exit 1; }
     fi
     echo "[*] kira.iso: собственный загрузчик (без GRUB)."
     if command -v grub-mkrescue >/dev/null 2>&1; then    # запасной образ на GRUB - на случай, если свой загрузчик не заведётся на каком-то BIOS
@@ -261,27 +265,40 @@ case "$1" in
     --android)
         OUT="${KIRA_OUT:-/storage/emulated/0/Download}"
         [ -d "$OUT" ] || { echo "[!] Нет папки $OUT (в Termux: termux-setup-storage; в proot - проверьте, что /storage примонтирован)"; exit 1; }
-        cp kira.iso "$OUT/kira.iso"
-        [ -f kira-grub.iso ] && cp kira-grub.iso "$OUT/kira-grub.iso"   # запасной образ на GRUB (основной kira.iso - со своим загрузчиком)
-        if [ -f "$OUT/kira_disk.img" ]; then
-            tools/kfstool "$OUT/kira_disk.img" init >/dev/null
-            for t in $TESTPROGS; do tools/kfstool "$OUT/kira_disk.img" rm /bin/$t >/dev/null 2>&1 || true; done   # убрать тестовые программы прежних версий
+        source tools/android_disk_transaction.sh
+        update_existing_kira_disk() {
+            local disk="$1" t e w h etc_entries
+            tools/kfstool "$disk" ls / >/dev/null || return 1   # do not format an unknown existing image
+            for t in $TESTPROGS; do tools/kfstool "$disk" rm "/bin/$t" >/dev/null || return 1; done
             # Удалить учебные unsigned EDU-пакеты из ранее собранных образов; пользовательские драйверы не трогать.
             for t in abad eduun edu edunc; do
-                tools/kfstool "$OUT/kira_disk.img" rm /drv/$t.kdrv >/dev/null 2>&1 || true
-                tools/kfstool "$OUT/kira_disk.img" rm /drv/$t.rec >/dev/null 2>&1 || true
+                tools/kfstool "$disk" rm "/drv/$t.kdrv" >/dev/null || return 1
+                tools/kfstool "$disk" rm "/drv/$t.rec" >/dev/null || return 1
             done
-            for e in $UELF; do tools/kfstool "$OUT/kira_disk.img" put /bin/$(basename $e .elf) $e >/dev/null; done
-            for w in build-wasm/*.wasm; do tools/kfstool "$OUT/kira_disk.img" put /wasm/$(basename $w) $w >/dev/null; done
-            for h in kcc/include/*.h; do tools/kfstool "$OUT/kira_disk.img" put /etc/kcc/include/$(basename $h) $h >/dev/null; done
-            tools/put_bsd_inc.sh "$OUT/kira_disk.img"
-            [ -n "$ROOTS_N" ] && tools/kfstool "$OUT/kira_disk.img" put /etc/ssl/roots.der tools/roots.der >/dev/null
-            tools/kfstool "$OUT/kira_disk.img" put /etc/ssl/drivers.index drivers/index.txt >/dev/null
-            echo "[*] Диск $OUT/kira_disk.img обновлён: новые программы в /bin, опыт и данные сохранены."
-        else
-            cp kira.disk "$OUT/kira_disk.img"
-            echo "[*] Диск: $OUT/kira_disk.img (новый)."
-        fi
+            for e in $UELF; do tools/kfstool "$disk" put "/bin/$(basename "$e" .elf)" "$e" >/dev/null || return 1; done
+            for w in build-wasm/*.wasm; do tools/kfstool "$disk" put "/wasm/$(basename "$w")" "$w" >/dev/null || return 1; done
+            for h in kcc/include/*.h; do tools/kfstool "$disk" put "/etc/kcc/include/$(basename "$h")" "$h" >/dev/null || return 1; done
+            tools/put_bsd_inc.sh "$disk" || return 1
+            if [ -n "$ROOTS_N" ]; then
+                tools/kfstool "$disk" put /etc/ssl/roots.der tools/roots.der >/dev/null || return 1
+            fi
+            tools/kfstool "$disk" put /etc/ssl/drivers.index drivers/index.txt >/dev/null || return 1
+            # Keep the user's wallpaper on existing disks; install the default only if absent.
+            etc_entries=$(tools/kfstool "$disk" ls /etc) || return 1
+            if ! printf '%s\n' "$etc_entries" | awk '$NF=="wallpaper.kwp" {found=1} END {exit !found}'; then
+                python3 tools/put_spatial_wallpaper.py "$disk"
+            fi
+        }
+        publish_dir=$(mktemp -d --tmpdir="$OUT")
+        trap 'rm -rf -- "$publish_dir"' EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+        cp -- kira.iso "$publish_dir/kira.iso"
+        if [ -f kira-grub.iso ]; then cp -- kira-grub.iso "$publish_dir/kira-grub.iso"; fi
+        stage_android_disk "$OUT/kira_disk.img" kira.disk update_existing_kira_disk
+        mv -fT -- "$publish_dir/kira.iso" "$OUT/kira.iso"
+        if [ -f "$publish_dir/kira-grub.iso" ]; then mv -fT -- "$publish_dir/kira-grub.iso" "$OUT/kira-grub.iso"; fi
+        echo "[*] Диск: $OUT/kira_disk.img (обновление подготовлено на копии)."
         echo "[*] Образ: $OUT/kira.iso ($(( $(stat -c %s kira.iso) / 1024 )) КБ)"
         echo "[*] Limbo x86: CD-ROM = kira.iso, Hard Disk A = kira_disk.img, Boot from = CD-ROM, VGA = std. Подробно - LIMBO.md"
         exit 0 ;;

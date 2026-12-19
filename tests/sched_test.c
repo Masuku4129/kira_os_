@@ -8,6 +8,7 @@
 #include <string.h>
 #include <setjmp.h>
 #include "sched.h"
+#include "cpu.h"
 #include "timer.h"
 #include "spinlock.h"
 #include "percpu.h"
@@ -49,6 +50,27 @@ static const thread_t* find(const char* name) {
     return 0;
 }
 
+static void check_snapshot_cycles(const thread_t* t, unsigned cpu, int running) {
+    thread_info_t snapshot[256];
+    const uint64_t charged = t->cpu_cycles;
+    const uint64_t last_switch = percpu_table[cpu].last_switch_tsc;
+    const uint64_t before = rdtsc();
+    const unsigned n = sched_snapshot(snapshot, 256);
+    const uint64_t after = rdtsc();
+    for (unsigned i = 0; i < n; i++) {
+        if (snapshot[i].id != t->id) continue;
+        CHECK(snapshot[i].cpu == cpu);
+        if (running) {
+            CHECK(snapshot[i].cpu_cycles >= charged + (before - last_switch));
+            CHECK(snapshot[i].cpu_cycles <= charged + (after - last_switch));
+        } else {
+            CHECK(snapshot[i].cpu_cycles == charged);
+        }
+        return;
+    }
+    CHECK(0 && "thread missing from scheduler snapshot");
+}
+
 int main(void) {
     setvbuf(stdout, 0, _IONBF, 0);
     (void)find;
@@ -56,6 +78,53 @@ int main(void) {
     CHECK(!strcmp(sched_current()->name, "core") && sched_current()->state == THREAD_RUNNING);
     thread_info_t info[256];
     CHECK(sched_snapshot(info, sched_thread_capacity()) == 2);   // core + idle
+
+    /* The timed-wait path shares the heap with ordinary sleep. Explicit wake
+       must remove an indefinite entry; a later finite wait may expire normally. */
+    {
+        thread_t* t = (thread_t*)sched_current();
+        spinlock_t wait_lock = SPINLOCK_INIT;
+        spin_lock_raw(&wait_lock);
+        sched_wait_and_unlock(&wait_lock, UINT64_MAX);
+        CHECK(t->state == THREAD_SLEEPING && t->sleep_index != UINT32_MAX);
+        tick();
+        CHECK(sched_current() != t);
+        sched_wake_waiter(t);
+        CHECK(t->state == THREAD_READY && t->sleep_index == UINT32_MAX);
+        tick();
+        CHECK(sched_current() == t);
+        spin_lock_raw(&wait_lock);
+        sched_wait_and_unlock(&wait_lock, 2);
+        tick();
+        CHECK(sched_current() != t);
+        tick();
+        CHECK(sched_current() == t && t->sleep_index == UINT32_MAX);
+        memset(cpu_ticks, 0, sizeof cpu_ticks);
+    }
+
+    /* A re-key onto an equal deadline still preserves ascending table order. */
+    {
+        thread_t* boot = (thread_t*)sched_current();
+        thread_t* lower = sched_create("timer-first-slot", dummy, 0, PRIO_NORMAL);
+        thread_t* higher = sched_create("timer-next-slot", dummy, 0, PRIO_NORMAL);
+        CHECK(lower && higher && lower < higher);
+        sched_sleep_ticks(100);
+        CHECK(sched_current() == lower);
+        sched_sleep_ticks(5);
+        CHECK(sched_current() == higher);
+        sched_sleep_ticks(1);
+        sched_set_wake_tick(lower, fake_ticks + 1);
+        tick();
+        CHECK(sched_current() == lower && higher->state == THREAD_READY);
+        sched_sleep_ticks(100);
+        CHECK(sched_current() == higher);
+        sched_sleep_ticks(100);
+        sched_wake_waiter(boot);
+        tick();
+        CHECK(sched_current() == boot);
+        lower->state = higher->state = THREAD_ZOMBIE;
+        CHECK(sched_reap() == 2);
+    }
 
     // ---- 1. два равных потока делят процессор поровну, core спит ----
     sched_set_quantum(4);
@@ -111,12 +180,14 @@ int main(void) {
     sched_set_quantum(4);
 
     // ---- 3. core (critical) просыпается ровно в срок и вытесняет обычные потоки ----
-    sched_set_wake_tick(core, fake_ticks + 10);             // core спит с шага 1
+    CHECK(core->sleep_index != UINT32_MAX);                  // срок core зарегистрирован в min-heap
+    sched_set_wake_tick(core, fake_ticks + 10);             // перенос существующего узла на новый срок
+    CHECK(core->sleep_index != UINT32_MAX);
     uint64_t wake_at = core->wake_tick;
     uint64_t got = 0;
     for (int i = 0; i < 50 && !got; i++) { tick(); if (sched_current() == core) got = fake_ticks; }
     printf("core wake: due %llu, got %llu\n", (unsigned long long)wake_at, (unsigned long long)got);
-    CHECK(got == wake_at);
+    CHECK(got == wake_at && core->sleep_index == UINT32_MAX); // извлечён из heap ровно при пробуждении
     sched_sleep_ticks(100000);
     CHECK(sched_current() == a || sched_current() == b);
 
@@ -124,16 +195,18 @@ int main(void) {
     memset(cpu_ticks, 0, sizeof cpu_ticks);
     thread_t* first = (thread_t*)sched_current();
     sched_sleep_ticks(30);                                  // текущий (A или B) засыпает на 30 тиков
+    CHECK(first->sleep_index != UINT32_MAX);
     thread_t* second = (thread_t*)sched_current();
     CHECK(second != first && (second == a || second == b));
     sched_sleep_ticks(40);                                  // второй - на 40
+    CHECK(second->sleep_index != UINT32_MAX);
     CHECK(!strcmp(sched_current()->name, "idle"));
     for (int i = 0; i < 29; i++) { tick(); CHECK(!strcmp(sched_current()->name, "idle")); }
     tick();                                                 // 30-й тик: first проснулся
-    CHECK(sched_current() == first);
+    CHECK(sched_current() == first && first->sleep_index == UINT32_MAX);
     int back = 0;
     for (int i = 0; i < 12 && !back; i++) { tick(); if (sched_current() == second) back = 1; }
-    CHECK(back);                                            // second проснулся на 40-м и получил CPU в пределах кванта
+    CHECK(back && second->sleep_index == UINT32_MAX);       // second проснулся на 40-м, heap membership снят
     CHECK(cpu_ticks[2] >= 29);                              // idle (id 2) честно учтён
 
     // ---- 5. периодический critical-поток не страдает от нагрузки ----
@@ -190,6 +263,7 @@ int main(void) {
         thread_t* idle1 = (thread_t*)sched_current();
         CHECK(idle1 && idle1->prio == PRIO_IDLE && cm_is64(&idle1->affinity, 2) && idle1->on_cpu == 1);
         host_cpu = 0;
+        check_snapshot_cycles(idle1, 1, 1);    // удалённое ядро исполняет свой idle
         CHECK(sched_current() != idle1);                          // у ядра 0 свой текущий поток
 
         CHECK(sched_create_on("nomask", dummy, 0, PRIO_NORMAL, cm_none()) == 0);   // пустая маска бессмысленна
@@ -209,6 +283,8 @@ int main(void) {
         CHECK(only1->on_cpu == 1 && only1->state == THREAD_RUNNING);
         host_cpu = 0;
         CHECK(sched_current() != only1);
+        check_snapshot_cycles(only1, 1, 1);
+        check_snapshot_cycles(idle1, 1, 0);    // после вытеснения время больше не растёт
 
         // Поток, ещё не ушедший со своего стека (on_cpu), другое ядро взять не может, даже если он уже "готов".
         thread_t* both = sched_create_on("both", dummy, 0, PRIO_CRITICAL, cm_from64(3));
@@ -234,11 +310,8 @@ int main(void) {
         CHECK(sched_current() == roam && roam->last_cpu == 1);    // поток переехал на другое ядро без всякой миграции
         host_cpu = 0;
         CHECK(sched_current() != roam);
-        {
-            thread_info_t inf[256]; unsigned n = sched_snapshot(inf, sched_thread_capacity()); int seen = 0;
-            for (unsigned i = 0; i < n; i++) if (!strcmp(inf[i].name, "roam")) { seen = 1; CHECK(inf[i].cpu == 1); }
-            CHECK(seen);
-        }
+        check_snapshot_cycles(roam, 1, 1);      // поток создан на CPU 0, исполняется на CPU 1
+        check_snapshot_cycles(only1, 1, 0);    // последний CPU прежний, но поток уже не текущий
         CHECK(sched_cpu_count() >= 2);
         roam->state = THREAD_ZOMBIE;
         host_cpu = 1; roam->on_cpu = 1;
@@ -269,19 +342,24 @@ int main(void) {
         CHECK(sched_attach_cpu() == 0);
         thread_t* idle1 = (thread_t*)sched_current();
         host_cpu = 0;
+        thread_t* pin_sleep = sched_create_on("pin-sleep", dummy, 0, PRIO_NORMAL, cm_from64(2));
         thread_t* pin1 = sched_create_on("pin1", dummy, 0, PRIO_NORMAL, cm_from64(2));
         thread_t* both = sched_create_on("both01", dummy, 0, PRIO_NORMAL, cm_from64(3));
         thread_t* svc = sched_create("svc", dummy, 0, PRIO_NORMAL);
-        CHECK(pin1 && both && svc);
+        CHECK(pin_sleep && pin1 && both && svc);
         CHECK((svc->flags & THREAD_F_SERVICE) && !(pin1->flags & THREAD_F_SERVICE));   // сбой в служебном потоке - авария
         host_cpu = 1;
+        for (int i = 0; i < 6 * 25 && sched_current() != pin_sleep; i++) tick();
+        CHECK(sched_current() == pin_sleep);
+        sched_sleep_ticks(500);                                   // поток на отказавшем CPU спит в timer heap
         for (int i = 0; i < 6 * 25 && sched_current() != pin1; i++) tick();
         CHECK(sched_current() == pin1);
         CHECK(sched_thread_alive(pin1->id));
         unsigned orphans = sched_core_fail();                       // «отказ» ядра 1, пока оно исполняет pin1
         host_cpu = 0;
-        CHECK(orphans == 0);                                        // привязанный pin1 - сам виновник, остальных привязанных нет
-        CHECK(pin1->state == THREAD_ZOMBIE && pin1->on_cpu == 1);   // стек виновного не освобождается из-под ядра
+        CHECK(orphans == 1);                                        // pin_sleep был привязан только к отказавшему CPU
+        CHECK(pin1->state == THREAD_ZOMBIE && pin1->on_cpu == 1);
+        CHECK(pin_sleep->state == THREAD_ZOMBIE && pin_sleep->sleep_index == UINT32_MAX);   // стек виновного не освобождается из-под ядра
         CHECK(!sched_thread_alive(pin1->id));
         CHECK(percpu_table[1].failed == 1 && percpu_table[1].sched_on == 0 && percpu_table[1].online == 0);
         CHECK(cm_is64(&both->affinity, 1) && both->state != THREAD_ZOMBIE);   // «оба ядра» стало «только 0»
@@ -294,7 +372,7 @@ int main(void) {
         pin1->on_cpu = 0;
         both->state = svc->state = THREAD_ZOMBIE;
         for (int i = 0; i < 4 && (sched_current() == both || sched_current() == svc); i++) sched_yield();
-        CHECK(sched_reap() == 3);
+        CHECK(sched_reap() == 4);
         idle1->state = THREAD_UNUSED; idle1->on_cpu = 0;
         percpu_table[1].sched_on = 0; percpu_table[1].current = 0; percpu_table[1].idle = 0; percpu_table[1].failed = 0;
     }
@@ -372,7 +450,6 @@ int main(void) {
         for (int i = 0; i < 200 && !(sched_current() != fg && sched_current()->quantum_left > 10); i++) tick();
         thread_t* running_bg = (thread_t*)sched_current();
         CHECK(running_bg != fg && running_bg->weight == 4);
-        fg->wake_tick = fake_ticks + 1;
         sched_set_wake_tick(fg, fake_ticks + 1);
         tick();                                                  // срок: фокус проснулся
         CHECK(sched_current() == fg);                            // и пошёл сразу, хотя у фона квант не кончился

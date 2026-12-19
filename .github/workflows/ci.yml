@@ -87,8 +87,9 @@ jobs:
               "gui": infra or any(
                   p in {"wm.c", "gfxui.c", "gfx2d.c", "font8x16.c", "icons.c",
                         "brainfx.c", "apps.c", "dock.c", "display.c", "framegov.c", "apps.h",
-                        "mind_sys.h", "explorer.c", "fm.c", "mind_view.c"}
-                  or p.startswith(("tests/wm", "tests/ui", "tests/display_preview"))
+                        "mind_sys.h", "explorer.c", "fm.c", "mind_view.c", "theme.h", "wallpaper.h",
+                        "data/spatial-01.kwp.zlib", "tools/put_spatial_wallpaper.py"}
+                  or p.startswith(("tests/wm", "tests/ui", "tests/display_preview", "tests/spatial_tokens", "tests/wallpaper", "docs/ui/"))
                   for p in changed
               ),
               "mind": infra or any(
@@ -159,8 +160,8 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q clang lld nasm dosfstools mtools gnu-efi python3-cryptography python3-pil ca-certificates openssl
       - name: Mind synchronization source invariants
         run: python3 ci/check_mind_sync.py
-      - name: QMP disconnect regression tests
-        run: python3 -m unittest ci.test_qmp
+      - name: QMP disconnect and QEMU log regression tests
+        run: python3 -m unittest ci.test_qmp ci.test_qemu_diagnostics ci.test_vm_selection
       - name: binary image audit parser regression tests
         run: python3 -m unittest ci.test_audit_image
       - name: production image policy regression tests
@@ -276,6 +277,8 @@ jobs:
         run: readelf -h -l kira.bin
       - name: build native UEFI loader (PE32+)
         run: KIRA_INITRD="$PWD/ci-out/initrd.img" bash ./build_uefi.sh ci-out/uefi
+      - name: verify initrd in both boot entries of the ISO
+        run: bash tests/iso_initrd_test.sh kira.bin ci-out/uefi/EFI/BOOT/BOOTX64.EFI
       - name: GPT disk grows to fit a near-limit initrd
         run: |
           truncate -s 66060288 ci-out/large-initrd.img
@@ -310,6 +313,7 @@ jobs:
       - name: production upgrade image (preserve data, remove unsigned EDU fixtures)
         run: |
           set -euo pipefail
+          bash tests/android_disk_transaction_test.sh tools/kfstool
           mkdir -p ci-out/release
           printf 'KIRA-USER-DATA-PRESERVE\n' > ci-out/release/preserve-before.txt
           tools/kfstool kira.disk put /data/release-preserve.txt ci-out/release/preserve-before.txt
@@ -397,11 +401,17 @@ jobs:
         run: |
           set -o pipefail
           python3 ci/arm64_vm.py ci-out/arm64 2>&1 | tee arm64.txt
+          python3 ci/memory_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out mem-ci-out/arm64
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: vm-arm64
           path: ci-out/arm64
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: memory-lifecycle-arm64
+          path: mem-ci-out/arm64/
 
   vm:
     needs: [detect-changes, build]
@@ -464,12 +474,21 @@ jobs:
               command.extend(["--scenario", name])
           subprocess.run(command, check=True)
           PY
+      - name: memory lifecycle with a small RAM configuration
+        if: matrix.shard == 0
+        run: python3 ci/memory_vm.py --arch x86 --image kira.iso --disk kira.disk --out mem-ci-out/x86
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.shard == 0
+        with:
+          name: memory-lifecycle-x86
+          path: mem-ci-out/x86/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: vm-shard-${{ matrix.shard }}
           path: |
             ci-out/*/
+            ci-out/qemu-coverage.json
             !ci-out/*/*.img
 
   mind-quality:
@@ -506,6 +525,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ci-out
+          python3 tests/spatial_tokens_test.py
+          gcc -O1 -g -Wall -Werror -I. -o /tmp/kira-wallpaper tests/wallpaper_test.c
+          /tmp/kira-wallpaper
           gcc -O1 -g -Wall -Werror -DKIRA_HOST_TEST -I. -Iarch/x86_64 -no-pie -o /tmp/kira-wm tests/wm_test.c wm.c gfxui.c gfx2d.c font8x16.c icons.c brainfx.c
           /tmp/kira-wm 2>&1 | tee ci-out/gui-regression.log
           gcc -O1 -g -Wall -Werror -DKIRA_HOST_TEST -I. -Iarch/x86_64 -no-pie -fsanitize=address,undefined -o /tmp/kira-ui tests/ui_test.c gfxui.c gfx2d.c font8x16.c -lm
@@ -518,6 +540,11 @@ jobs:
             read -r width height <<< "$resolution"
             echo "Display preview: ${width}x${height}" | tee -a ci-out/gui-regression.log
             ASAN_OPTIONS=detect_leaks=0 /tmp/kira-display-preview "$width" "$height" 2>&1 | tee -a ci-out/gui-regression.log
+          done
+          python3 tools/put_spatial_wallpaper.py --extract /tmp/kira-spatial.kwp
+          for resolution in "1024 768" "1280 720" "1920 1080"; do
+            read -r width height <<< "$resolution"
+            ASAN_OPTIONS=detect_leaks=0 KIRA_HOST_WALLPAPER=/tmp/kira-spatial.kwp /tmp/kira-display-preview "$width" "$height" 2>&1 | tee -a ci-out/gui-regression.log
           done
       - uses: actions/upload-artifact@v4
         if: always()
@@ -628,6 +655,10 @@ jobs:
               except Exception as exc:
                   failed += 1
                   lines.append(f"- FAIL: {path}: invalid JSON ({exc})")
+          for path in sorted(pathlib.Path("results").rglob("qemu-coverage.json")):
+              coverage = json.loads(path.read_text())
+              lines.extend(f"- SKIP: {name} ({why})" for name, why in coverage["skipped"].items())
+              lines.extend(f"- FAIL: requested QEMU scenario missing: {name}" for name in coverage["unknown"])
           lines += ["", f"QEMU result files: {count}; PASS: {passed}; FAIL: {failed}", ""]
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
               out.write("\n".join(lines))
@@ -669,6 +700,10 @@ jobs:
                                ": " + ("PASS" if item.get("ok") else "FAIL") + detail)
               except Exception as exc:
                   lines.append("- FAIL " + str(path) + ": invalid JSON: " + str(exc))
+          for path in sorted(pathlib.Path("results").rglob("qemu-coverage.json")):
+              coverage = json.loads(path.read_text())
+              lines.extend(f"- SKIP: {name} ({why})" for name, why in coverage["skipped"].items())
+              lines.extend(f"- FAIL: requested QEMU scenario missing: {name}" for name in coverage["unknown"])
           lines += ["", "QEMU result files: " + str(found), ""]
           pathlib.Path("results/SUMMARY.md").write_text("\n".join(lines))
           PY

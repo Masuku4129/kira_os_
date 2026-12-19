@@ -51,6 +51,8 @@ OCSP_FWD = (_G % (8444, "--chain " + TLS_CHAIN + " --prefix ed_") + _G % (8445, 
 RESUME_DAEMON = ["openssl", "s_server", "-quiet", "-accept", "18449", "-cert", "{chain}/leaf.pem", "-key", "{chain}/leaf.key",
                  "-cert_chain", "{chain}/inter.pem", "-tls1_3", "-www"]
 
+UNAVAILABLE = {}
+
 ALL = [
     sc("boot-grub", "запасной образ kira-grub.iso (GRUB): загрузка и базовые проверки", BASIC + [
         {"log": [r"Processors online: 4"]},
@@ -676,12 +678,11 @@ ALL.append(sc("drvget-rl", "drvget: исходники RTL8139 по HTTPS, ау�
 # лицензии, собирает всё kcc на устройстве в одну единицу трансляции, ставит после подтверждения хешем. Фаза 2 (relaunch на том же диске): карта ne2k_pci,
 # драйвер из /drv находится по PCI-ID, запускается и даёт ядру DHCP.
 def _bsd_ok():
+    import bsdwww
     try:
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        import bsdwww
         return bsdwww.build()
-    except Exception as e:
-        print("drvget-bsd: набор недоступен:", e, file=sys.stderr)
+    except (OSError, RuntimeError) as exc:
+        UNAVAILABLE["drvget-bsd"] = str(exc)
         return None
 
 _BSD = _bsd_ok()
@@ -712,12 +713,11 @@ if _BSD:
 # То же для драйвера с DMA: Intel fxp(4) собирается kcc на устройстве (в нём offsetof с неконстантным индексом), ставится после подтверждения, при загрузке
 # находит карту i82559er на q35 под VT-d и даёт ядру DHCP и ping. Тестовый пакет bsdfxp из образа (тот же PCI-ID) останавливается, запускается установленный.
 def _bsdf_ok():
+    import bsdwww
     try:
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        import bsdwww
         return bsdwww.build("fxp_pci", "fxp", out="ci-out/bsdwww-fxp")
-    except Exception as e:
-        print("drvget-bsd-fxp: набор недоступен:", e, file=sys.stderr)
+    except (OSError, RuntimeError) as exc:
+        UNAVAILABLE["drvget-bsd-fxp"] = str(exc)
         return None
 
 _BSDF = _bsdf_ok()

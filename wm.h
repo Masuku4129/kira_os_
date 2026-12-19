@@ -1,6 +1,7 @@
 #ifndef WM_H
 #define WM_H
 #include <stdint.h>
+#include <stddef.h>
 #include "gfx2d.h"
 
 /* Оболочка рабочего стола «ОС Кира» и композитор.
@@ -17,6 +18,8 @@
 #define WM_PAD       10      /* поля окна вокруг содержимого */
 #define WM_HEAD      36      /* заголовок окна */
 #define WM_SIDE_W    76      /* место под боковую панель слева */
+#define WM_SPATIAL_MIN_W 1024
+#define WM_SPATIAL_MIN_H 640
 #define WM_GLOW      4       /* свечение окна в фокусе (за пределами рамки) */
 #define WM_AUTO      (-100000) /* координата "разместить самому" */
 #define WM_SIDE_MAX  24      /* закреплённые (до 10) + открытые + «ещё» + «+»; не помещаются - плитки сжимаются */
@@ -48,6 +51,7 @@ typedef struct {
 } wm_ops_t;
 
 void wm_init(surface_t* screen, const wm_ops_t* ops);
+int  wm_wallpaper_apply(const uint8_t* data, size_t len);   /* after wm_init, before starting the display thread */
 int  wm_create(const char* title, int x, int y, int content_w, int content_h, int flags); /* id или -1 */
 /* Как wm_create, но память под содержимое выделяется на cap_w x cap_h: размер можно менять до этого предела. */
 int  wm_create_ex(const char* title, int x, int y, int content_w, int content_h, int flags, int cap_w, int cap_h);

@@ -27,4 +27,9 @@ uint64_t uheap_reserve_kb(uint64_t total_kb);
    Таблицы страниц тоже занимают память: по странице на каждые 512 страниц данных плюс запас на верхние уровни. */
 int uheap_check(uint64_t cur_pages, uint64_t req_pages, uint64_t free_kb, uint64_t total_kb);
 
+/* Commit prechecked growth only after every page is mapped; roll back the
+   mapped prefix on failure. The caller serializes changes to this heap. */
+int64_t uheap_commit(uint32_t* current, uint32_t pages, void* context,
+                     int (*map_page)(void*, uint64_t), void (*rollback)(void*, uint64_t, uint32_t));
+
 #endif

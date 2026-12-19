@@ -2,6 +2,7 @@
 # Тесты kcc (этап M1). Принятие/отклонение сверяется с clang -std=c99, значения констант - с clang.
 #   ok/     обе программы принимают (clang -std=c99)           gnu/   то же, clang -std=gnu99
 #   bad/    оба отвергают, у kcc ошибка вида файл:строка: error  strict/ kcc отвергает намеренно строже clang
+#           Исключение: reverse empty-definition проверяется по GCC C99 (см. цикл ниже).
 #   unsup/  корректный C, который kcc честно отвергает с "unsupported"/"not supported" и номером строки
 #   const/  значения globals `long long cN = ...;` сверяются с clang (программа печатает значения)
 # Затем fuzz испорченных исходников. Сборка kcc под ASAN+UBSAN.
@@ -12,6 +13,7 @@ REF=${REF:-clang}
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 if ! command -v "$REF" >/dev/null; then echo "kcc tests: нужен $REF для сверки"; exit 1; fi
+if ! command -v gcc >/dev/null; then echo "kcc tests: нужен gcc для проверки C99 6.7.5.3"; exit 1; fi
 export ASAN_OPTIONS=exitcode=99:detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:exitcode=98:print_stacktrace=1
 SAN="-fsanitize=address,undefined -fno-sanitize-recover=undefined"
 $CC -std=c99 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter $SAN -o $T/kcc kcc/*.c || exit 1
@@ -22,6 +24,11 @@ note() { echo "FAIL: $*"; fail=$((fail+1)); }
 total=$((total+1))
 $CC -std=gnu99 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -o $T/context_test tests/kcc/context_test.c $(ls kcc/*.c | grep -v '/main.c') || exit 1
 $T/context_test || note "KCC per-compilation context isolation failed"
+
+total=$((total+1))
+$CC -std=c99 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter $SAN -pthread -Ikcc -o $T/reentrancy tests/kcc/reentrancy.c $(ls kcc/*.c | grep -v '/main.c$') || exit 1
+$T/reentrancy || note "KCC single-active compile contract failed"
+
 
 # kc файл -> код возврата в $rc, сообщение в $T/err
 kc() { $T/kcc -I $INC -I kcc/include -S-ir -o $T/out.ir "$1" 2>$T/err; rc=$?; }
@@ -39,7 +46,21 @@ for f in tests/kcc/bad/*.c; do
     kc $f
     if [ $rc != 1 ]; then note "$f: kcc принял или упал (rc=$rc): $(head -c 200 $T/err)"; continue; fi
     lineinfo || note "$f: ошибка без номера строки: $(head -c 200 $T/err)"
-    if $REF -std=c99 -fsyntax-only -w -I $INC $f 2>/dev/null; then note "$f: сам тест неверен, clang принимает"; fi
+    case "$f" in
+        tests/kcc/bad/proto_empty_def_reverse.c)
+            # C99 6.7.5.3p15: the empty definition and later prototype
+            # must agree on arity. Clang can accept this ordering.
+            grep -q 'conflicts with parameterless definition' "$T/err" || note "$f: kcc не диагностировал конфликт с пустым определением"
+            LC_ALL=C gcc -std=c99 -pedantic-errors -fsyntax-only "$f" 2>"$T/rerr"
+            ref_rc=$?
+            if [ "$ref_rc" -ne 1 ] || ! grep -Eq '^tests/kcc/bad/proto_empty_def_reverse\.c:2:[0-9]+: error:.*more arguments.*previous old-style definition' "$T/rerr"; then
+                note "$f: gcc не подтвердил конфликт числа параметров: $(head -c 200 "$T/rerr")"
+            fi
+            ;;
+        *)
+            if $REF -std=c99 -fsyntax-only -w -I $INC $f 2>/dev/null; then note "$f: сам тест неверен, clang принимает"; fi
+            ;;
+    esac
 done
 
 for f in tests/kcc/strict/*.c; do

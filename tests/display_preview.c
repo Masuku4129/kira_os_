@@ -10,7 +10,10 @@
 #include <string.h>
 #include <setjmp.h>
 #include <sys/stat.h>
+#include "vfs.h"
+#include "wallpaper.h"
 #include "display.h"
+#include "theme.h"
 #include "fb.h"
 #include "klog.h"
 #include "sched.h"
@@ -202,6 +205,25 @@ int explorer_write(const char* path, const void* data, unsigned len) {
     return 0;
 }
 uint32_t vfs_generation(void) { return 0; }
+int vfs_stat(const char* path, kfs_stat_t* st) {
+    const char* file = getenv("KIRA_HOST_WALLPAPER");
+    struct stat s;
+    if (!file || strcmp(path, "/etc/wallpaper.kwp") || stat(file, &s) || !S_ISREG(s.st_mode))
+        return KFS_ERR_NOENT;
+    st->size = (uint64_t)s.st_size;
+    st->type = KFS_FILE;
+    return KFS_OK;
+}
+int64_t vfs_read(const char* path, uint64_t off, void* buf, size_t len) {
+    const char* file = getenv("KIRA_HOST_WALLPAPER");
+    if (!file || strcmp(path, "/etc/wallpaper.kwp") || off != 0) return KFS_ERR_NOENT;
+    FILE* f = fopen(file, "rb");
+    if (!f) return KFS_ERR_IO;
+    int64_t n = (int64_t)fread(buf, 1, len, f);
+    if (ferror(f)) n = KFS_ERR_IO;
+    fclose(f);
+    return n;
+}
 void explorer_init(void) {
     static const struct { const char* path; int dir; uint32_t size; } S[] = {
         { "/bin", 1, 0 }, { "/data", 1, 0 }, { "/var", 1, 0 }, { "/readme.txt", 0, 412 }, { "/pic.png", 0, 3300 },
@@ -236,6 +258,7 @@ static void save_shot(const char* name) { char p[128]; snprintf(p, sizeof p, "%s
 
 int main(int argc, char** argv) {
     int W = argc > 2 ? atoi(argv[1]) : 1024, H = argc > 2 ? atoi(argv[2]) : 768;   /* разрешение: аргументы */
+    const int spatial_layout = getenv("KIRA_HOST_WALLPAPER") && W >= WM_SPATIAL_MIN_W && H >= WM_SPATIAL_MIN_H;
     if (argc > 2) snprintf(outdir, sizeof outdir, "/tmp/kira_gfx/%dx%d", W, H);
     mkdir("/tmp/kira_gfx", 0777); mkdir(outdir, 0777);
     uint32_t* px = calloc((size_t)W * H, 4);
@@ -261,11 +284,31 @@ int main(int argc, char** argv) {
 
     if (display_init(0x10000) != 0) { printf("display_init failed\n"); return 1; }
     run(30);
-    CHECK(presents_rect > 10);
+    if (!getenv("KIRA_HOST_WALLPAPER")) CHECK(presents_rect > 10);
+    else CHECK(presents_rect + presents_full > 0);
     save_shot("terminal.ppm");
 
     /* левая панель: закреплённые по умолчанию (файла /var/dock нет) и «+» */
     { int x, y; CHECK(wm_side_center(0, &x, &y) == 0 && wm_side_center(3, &x, &y) == 0 && wm_side_center(4, &x, &y) != 0); }
+    if (spatial_layout) {
+        int x0, x1, y0, y1;
+        CHECK(wm_side_center(0, &x0, &y0) == 0 && wm_side_center(1, &x1, &y1) == 0);
+        CHECK(x1 > x0 && y0 == y1 && y0 > H - 70 && x0 > WM_SIDE_W);
+        /* The three shipped Dock apps use the same legible foreground, not per-app neon. */
+        for (int i = 0; i < 3; i++) {
+            int x, y, ink = 0;
+            CHECK(wm_side_center(i, &x, &y) == 0);
+            for (int dy = -10; dy <= 10; dy++)
+                for (int dx = -10; dx <= 10; dx++)
+                    ink += px[(y + dy) * W + x + dx] == TH_TEXT_DIM;
+            CHECK(ink >= 12 && "Spatial Dock requires a common outline foreground");
+        }
+
+        if (H >= 480) {
+            CHECK(wm_tab_center(0, &x0, &y0) == 0 && wm_tab_center(3, &x1, &y1) == 0);
+            CHECK(x0 == x1 && x0 < WM_SIDE_W && y0 > WM_TOP_H && y1 > y0);
+        }
+    }
 
     /* разделы: Разум */
     click_tab(2);
@@ -355,6 +398,15 @@ int main(int argc, char** argv) {
     const int RX0 = 70, RX1 = 70 + 395 - 10, RY = 38 + 46 + 9, KY = 520 - 12;
     CHECK(!strcmp(e.fm.p[0].path, "/") && !strcmp(e.fm.p[1].path, "/data") && e.fm.p[0].n == 5 && e.fm.p[0].hidden == 1);   /* var скрыт, bin виден (список приложений) */
     CHECK(!strcmp(e.fm.p[0].e[0].name, "bin") && !strcmp(e.fm.p[0].e[1].name, "data") && e.fm.p[0].e[1].dir && !strcmp(e.fm.p[0].e[2].name, "wasm"));
+    if (spatial_layout) {
+        save_shot("files-grid.ppm");
+        click_in(w_files, 312, 120); click_in(w_files, 312, 120); run(3);
+        explorer_view(&e); CHECK(!strcmp(e.fm.p[0].path, "/data"));
+        save_shot("files-grid-data.ppm");
+        click_in(w_files, 75, 96); run(3);
+        explorer_view(&e); CHECK(!strcmp(e.fm.p[0].path, "/"));
+        click_in(w_files, 496, 17); run(2);     /* Dual-pane mode retains drag, copy and the keyboard commands. */
+    }
     save_shot("files-open.ppm");
     click_in(w_files, RX0, RY + 18 * 2); run(1);                              /* щелчок: курсор на wasm */
     explorer_view(&e); CHECK(e.fm.active == 0 && e.fm.p[0].cur == 2);
@@ -445,6 +497,23 @@ int main(int argc, char** argv) {
     { int x, y; wm_side_center(1, &x, &y); move_to(x, y, 0); }
     run(40);
     save_shot("home.ppm");
+    if (getenv("KIRA_HOST_WALLPAPER")) {
+        kfs_stat_t image;
+        if (vfs_stat("/etc/wallpaper.kwp", &image) == 0 && image.size <= WALLPAPER_MAX_BYTES) {
+            uint8_t* src = malloc((size_t)image.size);
+            uint32_t* ref = malloc((size_t)W * H * sizeof(*ref));
+            surface_t expected = { .px=ref, .w=W, .h=H, .pitch=W };
+            const int rendered = src && ref &&
+                vfs_read("/etc/wallpaper.kwp", 0, src, (size_t)image.size) == (int64_t)image.size &&
+                wallpaper_render(&expected, src, (size_t)image.size) == 0;
+            CHECK(rendered);
+            if (rendered) {
+                CHECK(px[(H - 90) * W + W - 30] == ref[(H - 90) * W + W - 30]);
+                CHECK(px[(H / 3) * W + W - 60] == ref[(H / 3) * W + W - 60]);
+            }
+            free(ref); free(src);
+        } else CHECK(0 && "wallpaper fixture unavailable");
+    }
     {   /* чистый рабочий стол: обзор скрыт; клик по системной зоне открывает его, второй - закрывает */
         int sx = W - 60, sy = 16;
         extern int wm_home_open(void);
@@ -518,7 +587,17 @@ int main(int argc, char** argv) {
         static uint32_t pq[160 * 100]; int many[40], nm = 0;
         for (int i = 0; i < 40; i++) { char nm_[16]; snprintf(nm_, sizeof nm_, "app%d", i); many[nm++] = wm_create_user(nm_, WM_AUTO, WM_AUTO, 160, 100, pq); }
         run(3);
-        { int x, y; int n2 = 0; while (wm_side_center(n2, &x, &y) == 0) n2++; CHECK(n2 <= WM_SIDE_MAX && n2 > base + 5); CHECK(wm_side_tile() < 44); }
+        {
+            int x, y, n2 = 0;
+            while (wm_side_center(n2, &x, &y) == 0) {
+                CHECK(x >= wm_side_tile() / 2 && x + wm_side_tile() / 2 <= W);
+                CHECK(y >= wm_side_tile() / 2 && y + wm_side_tile() / 2 <= H);
+                n2++;
+            }
+            CHECK(n2 <= WM_SIDE_MAX && n2 > base + 5);
+            if (!spatial_layout || (n2 - 1) * 54 - 10 > W - 2 * WM_SIDE_W - 24)
+                CHECK(wm_side_tile() < 44);
+        }
         save_shot("dock_many.ppm");
         for (int i = 0; i < nm; i++) wm_destroy(many[i]);
         run(3);

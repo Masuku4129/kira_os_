@@ -1,5 +1,6 @@
 #include "icons.h"
 #include "gfxui.h"
+#include "theme.h"
 
 /* Координаты значка заданы в сетке 0..64 (центр 32): переводятся в 1/16 пикселя. */
 typedef struct { surface_t* s; int cx, cy, size; uint32_t col; unsigned alpha; int w16; } pen_t;
@@ -37,16 +38,18 @@ static void shape(const pen_t* p, int kind) {
         break;
     }
     case ICON_FOLDER: {
-        static const int f[] = { 6, 16, 24, 16, 30, 22, 58, 22, 58, 52, 6, 52 };
-        poly(p, f, 6, 1);
-        ln(p, 6, 28, 58, 28);
+        /* Spatial 01 folder.svg, rounded corners sampled on the native 64-unit grid. */
+        static const int f[] = { 5, 16, 7, 12, 11, 11, 24, 11, 32, 19, 53, 19, 57, 20, 59, 24,
+                                 59, 48, 57, 52, 53, 53, 11, 53, 7, 52, 5, 48 };
+        poly(p, f, 14, 1);
         break;
     }
     case ICON_FILE: {
-        static const int f[] = { 14, 6, 40, 6, 52, 18, 52, 58, 14, 58 };
+        /* Spatial 01 file.svg; keep the folded corner and the two text strokes. */
+        static const int f[] = { 13, 8, 37, 8, 51, 21, 51, 56, 13, 56 };
         poly(p, f, 5, 1);
-        ln(p, 40, 6, 40, 18); ln(p, 40, 18, 52, 18);
-        ln(p, 22, 32, 44, 32); ln(p, 22, 42, 44, 42);
+        ln(p, 37, 8, 37, 21); ln(p, 37, 21, 51, 21);
+        ln(p, 24, 32, 40, 32); ln(p, 24, 43, 35, 43);
         break;
     }
     case ICON_AI: {
@@ -93,10 +96,11 @@ static void shape(const pen_t* p, int kind) {
         break;
     }
     case ICON_CUBE: {
-        static const int top[] = { 32, 6, 56, 18, 32, 30, 8, 18 };
-        poly(p, top, 4, 1);
-        ln(p, 8, 18, 8, 46); ln(p, 56, 18, 56, 46); ln(p, 32, 30, 32, 58);
-        ln(p, 8, 46, 32, 58); ln(p, 56, 46, 32, 58);
+        static const int box[] = {32, 8, 54, 20, 54, 44, 32, 56, 10, 44, 10, 20};
+        static const int seam[] = {10, 20, 32, 32, 54, 20};
+        poly(p, box, 6, 1);
+        poly(p, seam, 3, 0);
+        ln(p, 32, 32, 32, 56);
         break;
     }
     case ICON_GEAR: {
@@ -114,23 +118,25 @@ static void shape(const pen_t* p, int kind) {
         poly(p, d, 4, 0);
         break;
     }
-    case ICON_CHIP: {                                    /* микросхема: корпус, сердцевина и выводы по четырём сторонам */
-        static const int body[] = { 16, 16, 48, 16, 48, 48, 16, 48 };
-        poly(p, body, 4, 1);
-        static const int core[] = { 26, 26, 38, 26, 38, 38, 26, 38 };
-        poly(p, core, 4, 1);
-        for (int i = 0; i < 3; i++) {
-            int t = 22 + i * 10;
-            ln(p, t, 16, t, 7); ln(p, t, 48, t, 57); ln(p, 16, t, 7, t); ln(p, 48, t, 57, t);
+    case ICON_CHIP: {
+        static const int body[] = {18, 16, 46, 16, 49, 19, 49, 45, 46, 48, 18, 48, 15, 45, 15, 19};
+        static const int trace[] = {24, 34, 30, 34, 34, 27, 40, 27};
+        poly(p, body, 8, 1);
+        poly(p, trace, 4, 0);
+        for (int i = 0; i < 2; i++) {
+            int t = 25 + i * 14;
+            ln(p, t, 16, t, 9); ln(p, t, 48, t, 55);
+            ln(p, 15, t, 8, t); ln(p, 49, t, 56, t);
         }
         break;
     }
-    case ICON_EDIT: {                                    /* лист с текстом и карандаш */
-        static const int page[] = { 34, 58, 10, 58, 10, 6, 38, 6, 46, 14, 46, 26 };
-        poly(p, page, 6, 0);
-        ln(p, 18, 20, 36, 20); ln(p, 18, 30, 36, 30); ln(p, 18, 40, 28, 40);
-        static const int pen[] = { 54, 28, 60, 34, 40, 54, 30, 58, 34, 48 };
-        poly(p, pen, 5, 1);
+    case ICON_EDIT: {
+        static const int page[] = {31, 55, 14, 55, 10, 51, 10, 13, 14, 9, 41, 9, 45, 13, 45, 23};
+        static const int pencil[] = {33, 40, 50, 23, 57, 30, 40, 47, 30, 50};
+        poly(p, page, 8, 0);
+        ln(p, 19, 24, 34, 24);
+        ln(p, 19, 33, 28, 33);
+        poly(p, pencil, 5, 1);
         break;
     }
     case ICON_EYE: {                                     /* глаз: веки и зрачок */
@@ -220,5 +226,15 @@ void icon_draw(surface_t* s, int cx, int cy, int size, int kind, uint32_t color,
         g.w16 = p.w16 * 2; g.alpha = 60;
         shape(&g, kind);
     }
+    shape(&p, kind);
+}
+
+
+void icon_draw_app(surface_t* s, int cx, int cy, int size, int kind, int active) {
+    if (size < 10) return;
+    if (size > 32) size = 32;
+    if (kind <= 0 || kind >= ICON_LAST) kind = ICON_TERMINAL;
+    pen_t p = {s, cx, cy, size, active ? TH_SPATIAL_FOCUS : TH_TEXT_DIM, 255,
+               size >= 24 ? 16 : size >= 18 ? 14 : 12};
     shape(&p, kind);
 }

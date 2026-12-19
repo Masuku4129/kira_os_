@@ -117,6 +117,16 @@ static void kprintf(const char* f, ...) {
 /* Интерфейс uart.h для общего ядра. Вывод не буферизуется (строка уходит в порт сразу под замком), поэтому при
    смене потока досылать нечего. */
 void uart_print(const char* s) { uint64_t f = lock(); puts_raw(s); unlock(f); }
+int uart_print_record(const char* s, unsigned n) {
+    if (!s || !n || n > UART_RECORD_MAX || s[n - 1] != '\n') return -1;
+    uint64_t f = lock();
+    for (unsigned i = 0; i < n; i++) {
+        if (s[i] == '\n') uart_putc('\r');
+        uart_putc(s[i]);
+    }
+    unlock(f);
+    return 0;
+}
 void uart_putchar(char c) { char b[2] = { c, 0 }; uart_print(b); }
 void uart_print_dec(uint64_t v) { uint64_t f = lock(); put_dec_raw(v); unlock(f); }
 void uart_print_hex(uint64_t v) { uint64_t f = lock(); put_hex_raw(v); unlock(f); }
@@ -1303,7 +1313,8 @@ void arm_main(uint64_t dtb, uint64_t entry_el) {
     const uint8_t* irq = tn >= 0 ? (const uint8_t*)fdt_prop(fdt, tn, "interrupts", &ilen) : 0;
     timer_intid = (irq && ilen >= 36) ? 16 + fdt_u32(irq + 24 + 4) : 27;
     cnt_freq = SYSREG_R(cntfrq_el0);
-    tick_cycles = cnt_freq / TIMER_HZ;
+    const uint64_t timer_period = cnt_freq / TIMER_HZ;
+    if (!timer_period) kernel_panic("invalid ARM generic timer frequency");
     kprintf("[KIRA ARM64] interrupt controller GICv%u: distributor %x, %s %x; generic timer %u Hz, virtual timer INTID %u\n",
             (uint64_t)(gic_v3 ? 3 : 2), gicd, gic_v3 ? "redistributors" : "CPU interface", gic_v3 ? gicr_base : gicc, cnt_freq, (uint64_t)timer_intid);
 
@@ -1369,7 +1380,10 @@ void arm_main(uint64_t dtb, uint64_t entry_el) {
     cpus[me].gic_ok = gic_cpu_init() == 0;
     cpus[me].gic_mask = gic_mask_me;
     if (gic_v3 && its_init(fdt) != 0) kprintf("[KIRA GIC] no usable ITS: PCI devices stay on polling\n");
+    /* Boot-time callers must see zero ticks until an origin exists. Firmware
+       may leave the architectural counter running across SYSTEM_RESET. */
     anchor_cnt = now_cnt();
+    tick_cycles = timer_period;
     sched_up = 1;
     timer_start();
     cpus[me].online = 1;

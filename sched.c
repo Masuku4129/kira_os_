@@ -65,21 +65,25 @@ void sched_set_steal_bias(uint32_t quanta) { steal_bias = quanta < 1 ? 1 : quant
 static uint64_t total_switches;
 static uint32_t next_id = 1;
 static uint64_t tsc_khz;
-/* Дешёвый тик: спящих просматривают, только когда наступил ближайший срок пробуждения (next_wake), а холостое ядро
-   ищет работу, только если с прошлого просмотра какой-то поток стал готовым или освободился (ready_epoch).
-   Оба значения меняются под sched_lock. */
+/* Дешёвый тик: срок ближайшего пробуждения берётся из корня sleep min-heap; холостое ядро ищет работу,
+   только если с прошлого просмотра какой-то поток стал готовым или освободился (ready_epoch). */
 static uint64_t next_wake = ~0ULL;
 static uint64_t ready_epoch = 1;
+static thread_t** sleep_heap;
+static unsigned sleep_count;
+#define SLEEP_INDEX_NONE UINT32_MAX
 
 extern void kernel_panic(const char* reason) __attribute__((noreturn));
 
 static void rq_remove(struct thread* t);
+static void sleep_remove_locked(thread_t* t);
 
 // Свободный слот таблицы (вызывать под sched_lock); занятый слот расширяет границу обходов.
 static thread_t* take_slot(void) {
     for (unsigned i = 0; i < thread_cap; i++) {
         if (threads[i].state == THREAD_UNUSED) {
             if (i + 1 > thread_hi) thread_hi = i + 1;
+            sleep_remove_locked(&threads[i]);
             rq_remove(&threads[i]);         /* свободный слот в очереди не стоит; страховка от чужой правки состояния */
             return &threads[i];
         }
@@ -324,9 +328,64 @@ static thread_t* pick_next(unsigned cpu, const thread_t* self) {
     return this_cpu()->idle;
 }
 
+/* Таймерная очередь: min-heap даёт O(1) чтение ближайшего срока и O(log N) вставку/удаление.
+   Все функции вызываются под sched_lock; один поток может иметь только одну запись. */
+static void sleep_publish_next(void) {
+    __atomic_store_n(&next_wake, sleep_count ? sleep_heap[0]->wake_tick : ~0ULL, __ATOMIC_RELEASE);
+}
+static void sleep_swap(unsigned a, unsigned b) {
+    thread_t* t = sleep_heap[a]; sleep_heap[a] = sleep_heap[b]; sleep_heap[b] = t;
+    sleep_heap[a]->sleep_index = a; sleep_heap[b]->sleep_index = b;
+}
+/* Equal deadlines keep the old table-scan order; all entries point into threads[]. */
+static int sleep_before(const thread_t* a, const thread_t* b) {
+    return a->wake_tick < b->wake_tick || (a->wake_tick == b->wake_tick && a < b);
+}
+static void sleep_up(unsigned i) {
+    while (i) {
+        unsigned p = (i - 1) / 2;
+        if (!sleep_before(sleep_heap[i], sleep_heap[p])) break;
+        sleep_swap(p, i); i = p;
+    }
+}
+static void sleep_down(unsigned i) {
+    for (;;) {
+        unsigned l = i * 2 + 1, r = l + 1, b = i;
+        if (l < sleep_count && sleep_before(sleep_heap[l], sleep_heap[b])) b = l;
+        if (r < sleep_count && sleep_before(sleep_heap[r], sleep_heap[b])) b = r;
+        if (b == i) break;
+        sleep_swap(i, b); i = b;
+    }
+}
+static int sleep_detach_locked(thread_t* t) {
+    unsigned i = t->sleep_index;
+    if (i == SLEEP_INDEX_NONE) return 0;
+    if (i >= sleep_count || sleep_heap[i] != t) kernel_panic("Scheduler sleep heap index corrupted");
+    unsigned last = --sleep_count;
+    t->sleep_index = SLEEP_INDEX_NONE;
+    if (i != last) {
+        sleep_heap[i] = sleep_heap[last]; sleep_heap[i]->sleep_index = i;
+        if (i && sleep_before(sleep_heap[i], sleep_heap[(i - 1) / 2])) sleep_up(i);
+        else sleep_down(i);
+    }
+    return 1;
+}
+static void sleep_remove_locked(thread_t* t) {
+    if (sleep_detach_locked(t)) sleep_publish_next();
+}
+static void sleep_insert_locked(thread_t* t) {
+    sleep_detach_locked(t);
+    if (sleep_count >= thread_cap) kernel_panic("Scheduler sleep heap capacity exceeded");
+    unsigned i = sleep_count++;
+    sleep_heap[i] = t; t->sleep_index = i;
+    sleep_up(i);
+    sleep_publish_next();
+}
+
 /* Поток стал готовым (проснулся, создан, получил событие): в очередь подходящего ядра; ядру, где он должен идти
    сразу, - пора выбрать заново (своему - флаг, чужому - межъядерное прерывание). Под sched_lock. */
 static void make_ready_locked(thread_t* t) {
+    if (t->state == THREAD_SLEEPING) sleep_remove_locked(t);
     t->state = THREAD_READY;
     t->ready_since = timer_get_ticks();
     ready_epoch++;
@@ -368,7 +427,7 @@ static void schedule_locked(void) {
     if (prev->state == THREAD_RUNNING && prev->throttled_until > now_tick) {
         prev->state = THREAD_SLEEPING;                 /* исчерпал свою долю окна: спит до его конца */
         prev->wake_tick = prev->throttled_until;
-        if (prev->wake_tick < next_wake) next_wake = prev->wake_tick;
+        sleep_insert_locked(prev);
     }
     if (prev->state == THREAD_RUNNING) {
         prev->state = THREAD_READY;
@@ -392,8 +451,8 @@ static void schedule_locked(void) {
     next->switches_in++;
     total_switches++;
     cpu->switches++;
-    next->on_cpu = 1;
     next->last_cpu = cpu->cpu_id;
+    next->on_cpu = 1;
     cpu->current = next;
     cpu->switch_from = prev;
     // Состояние x87/SSE принадлежит потоку, а не ядру: сохранить своё, загрузить чужое.
@@ -504,6 +563,7 @@ static thread_t* create_thread(const char* name, void (*entry)(void*), void* arg
     t->on_cpu = 0;
     t->rq_next = t->rq_prev = 0;
     t->rq_cpu = -1;
+    t->sleep_index = SLEEP_INDEX_NONE;
     __builtin_memcpy(t->fpu, fpu_initial_state(), FPU_STATE_SIZE);
     make_ready_locked(t);        // последним: до этого слот считается свободным
     spin_unlock_raw(&sched_lock);
@@ -518,9 +578,13 @@ void sched_init(unsigned cpus, uint64_t ram_kb) {
     if (!raw) kernel_panic("Cannot allocate the thread table");
     threads = (thread_t*)(((uintptr_t)raw + _Alignof(thread_t) - 1) & ~(uintptr_t)(_Alignof(thread_t) - 1));
     __builtin_memset(threads, 0, (size_t)thread_cap * sizeof(thread_t));
+    sleep_heap = (thread_t**)kmalloc((size_t)thread_cap * sizeof(thread_t*));
+    if (!sleep_heap) kernel_panic("Cannot allocate the scheduler sleep heap");
+    sleep_count = 0;
+    __atomic_store_n(&next_wake, ~0ULL, __ATOMIC_RELEASE);
     thread_hi = 1;
     uint64_t f = irq_save();
-    for (unsigned i = 0; i < thread_cap; i++) { threads[i].state = THREAD_UNUSED; threads[i].rq_cpu = -1; }
+    for (unsigned i = 0; i < thread_cap; i++) { threads[i].state = THREAD_UNUSED; threads[i].rq_cpu = -1; threads[i].sleep_index = SLEEP_INDEX_NONE; }
 
     // Текущий контекст (kernel_main на boot-стеке) становится потоком "core"
     thread_t* core = &threads[0];
@@ -538,6 +602,7 @@ void sched_init(unsigned cpus, uint64_t ram_kb) {
     core->flags = THREAD_F_SERVICE;
     core->mutexes_held = 0;
     core->last_cpu = 0;
+    core->sleep_index = SLEEP_INDEX_NONE;
     core->on_cpu = 1;
     core->rq_cpu = -1;
     __builtin_memcpy(core->fpu, fpu_initial_state(), FPU_STATE_SIZE);
@@ -583,7 +648,7 @@ void sched_sleep_ticks(uint32_t ticks) {
     sl_lock();
     this_cpu()->current->wake_tick = timer_get_ticks() + ticks;
     this_cpu()->current->state = THREAD_SLEEPING;
-    if (this_cpu()->current->wake_tick < next_wake) next_wake = this_cpu()->current->wake_tick;
+    sleep_insert_locked(this_cpu()->current);
     schedule_locked();
     irq_restore(f);
 }
@@ -604,6 +669,7 @@ unsigned sched_reap(void) {
         thread_t* t = &threads[i];
         /* on_cpu: пока ядро не ушло со стека завершённого потока, освобождать его нельзя */
         if (t->state == THREAD_ZOMBIE && t != this_cpu()->current && !t->on_cpu) {
+            sleep_remove_locked(t);
             uint8_t* stack = t->stack_base;
             t->state = THREAD_UNUSED;
             t->stack_base = 0;
@@ -650,18 +716,13 @@ void sched_tick(void) {
     if (!need) return;
 
     sl_lock();
-    if (now >= next_wake) {
-        uint64_t nw = ~0ULL;
-        for (unsigned i = 0; i < thread_hi; i++) {
-            thread_t* t = &threads[i];
-            if (t->state != THREAD_SLEEPING) continue;
-            if (t->wake_tick <= now) {
-                make_ready_locked(t);                   // в очередь ядра, где пойдёт; более важный вытесняет сразу
-            } else if (t->wake_tick < nw) {
-                nw = t->wake_tick;
-            }
+    if (now >= __atomic_load_n(&next_wake, __ATOMIC_ACQUIRE)) {
+        while (sleep_count && sleep_heap[0]->wake_tick <= now) {
+            thread_t* t = sleep_heap[0];
+            sleep_remove_locked(t);
+            if (t->state == THREAD_SLEEPING)
+                make_ready_locked(t);
         }
-        next_wake = nw;
     }
 
     if (cur == cpu->idle) {
@@ -860,7 +921,8 @@ void sched_crash_wait_halted(void) {
 void sched_crash_report(void (*out)(const char*)) {
     static const char* const st[] = { "unused", "ready", "RUNNING", "sleep", "zombie", "blocked" };
     out("[KIRA SCHED] ticks "); put_num(out, timer_get_ticks());
-    out(", next wake "); put_num(out, next_wake == ~0ULL ? 0 : next_wake);
+    uint64_t wake = __atomic_load_n(&next_wake, __ATOMIC_RELAXED);
+    out(", next wake "); put_num(out, wake == ~0ULL ? 0 : wake);
     out(", ready epoch "); put_num(out, ready_epoch);
     out(", sched_lock next "); put_num(out, sched_lock.next); out(" owner "); put_num(out, sched_lock.owner);
 #ifndef KIRA_HOST_TEST
@@ -916,7 +978,10 @@ unsigned sched_core_fail(void) {
     thread_t* idle = c->idle;
     /* Ядро продолжает стоять на стеке текущего потока, поэтому on_cpu у него остаётся 1: sched_reap не освободит
        стек из-под ног (за отказавшее ядро платим одним стеком потока). */
-    if (cur && cur != idle) cur->state = THREAD_ZOMBIE;
+    if (cur && cur != idle) {
+        sleep_remove_locked(cur);
+        cur->state = THREAD_ZOMBIE;
+    }
     c->switch_from = 0;
     c->sched_on = 0;                               /* до переселения очереди: на это ядро больше не ставят */
     for (unsigned i = 0; i < thread_hi; i++) {
@@ -925,6 +990,7 @@ unsigned sched_core_fail(void) {
         if (!cm_test(&t->affinity, id)) continue;
         cm_clear(&t->affinity, id);
         if (cm_empty(&t->affinity) && t->state != THREAD_BLOCKED) {   // идти больше некуда; ждущего в очереди мьютекса не трогаем
+            sleep_remove_locked(t);
             rq_remove(t);
             t->state = THREAD_ZOMBIE;
             orphans++;
@@ -1023,7 +1089,7 @@ void sched_wait_and_unlock(spinlock_t* l, uint64_t ticks) {
     uint64_t now = timer_get_ticks();
     cur->wake_tick = ticks >= ~0ULL - now ? ~0ULL : now + ticks;
     cur->state = THREAD_SLEEPING;
-    if (cur->wake_tick < next_wake) next_wake = cur->wake_tick;
+    sleep_insert_locked(cur);
     schedule_locked();
 }
 
@@ -1049,7 +1115,7 @@ void sched_set_wake_tick(thread_t* t, uint64_t tick) {
     sl_lock();
     if (t->state == THREAD_SLEEPING) {
         t->wake_tick = tick;
-        if (tick < next_wake) next_wake = tick;
+        sleep_insert_locked(t);
     }
     spin_unlock_raw(&sched_lock);
     irq_restore(f);
@@ -1069,6 +1135,7 @@ unsigned sched_snapshot(thread_info_t* out, unsigned max) {
     uint64_t f = irq_save();
     sl_lock();
     uint64_t now = rdtsc();
+    const unsigned ncpu = percpu_count();
     for (unsigned i = 0; i < thread_hi && n < max; i++) {
         const thread_t* t = &threads[i];
         if (t->state == THREAD_UNUSED) continue;
@@ -1077,9 +1144,13 @@ unsigned sched_snapshot(thread_info_t* out, unsigned max) {
         str_copy(o->name, t->name, SCHED_NAME_LEN);
         o->state = t->state;
         o->prio = t->prio;
+        /* Under sched_lock, a current thread's last_cpu identifies its CPU.
+           A non-current thread can keep its last_cpu after being switched out. */
         uint64_t extra = 0;
-        for (unsigned c = 0; c < percpu_count(); c++)
-            if (percpu_table[c].current == t) extra = now - percpu_table[c].last_switch_tsc;   // идёт прямо сейчас
+        if (t->on_cpu && t->last_cpu < ncpu) {
+            const percpu_t* cpu = &percpu_table[t->last_cpu];
+            if (cpu->current == t) extra = now - cpu->last_switch_tsc;
+        }
         o->cpu_cycles = t->cpu_cycles + extra;
         o->switches_in = t->switches_in;
         o->cpu = t->last_cpu;

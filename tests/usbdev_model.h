@@ -31,6 +31,8 @@ struct mdev {
     int tog_in, tog_out, halt_in, halt_out;
     int notready, stall_data_once, maxlun_stall, nomedium, short_read_once;
     uint8_t key, asc;
+    uint8_t sync_key, sync_asc, sense_format, sense_short;
+    int sync_phase_err;
     int cbws, bot_resets, clear_halts, reads, writes, syncs, sectors_rd, sectors_wr;
 };
 
@@ -106,9 +108,16 @@ static void msc_command(mdev_t* d, const uint8_t* cbw) {
         else if (d->notready) { d->notready--; key = 2; asc = 0x04; }
         break;
     case 0x03:                                                              /* REQUEST SENSE */
-        memset(d->resp, 0, 18); d->resp[0] = 0x70; d->resp[2] = d->key; d->resp[7] = 10; d->resp[12] = d->asc;
+        memset(d->resp, 0, 18); d->resp[0] = d->sense_format ? d->sense_format : 0x70;
+        d->src = d->resp;
+        if (d->resp[0] == 0x72 || d->resp[0] == 0x73) {
+            d->resp[1] = d->key; d->resp[2] = d->asc; d->avail = 8;
+        } else {
+            d->resp[2] = d->key; d->resp[7] = 10; d->resp[12] = d->asc; d->avail = 14;
+        }
+        if (d->sense_short) d->avail = 13;
         d->key = d->asc = 0;
-        d->src = d->resp; d->avail = 14; break;                            /* меньше запрошенного: короткий пакет + остаток в CSW */
+        break;
     case 0x25:                                                              /* READ CAPACITY(10) */
         if (d->nomedium) { key = 2; asc = 0x3A; break; }
         put32be(d->resp, d->nsect - 1); put32be(d->resp + 4, 512);
@@ -124,7 +133,11 @@ static void msc_command(mdev_t* d, const uint8_t* cbw) {
         }
         else { d->dst = d->disk + (uint64_t)lba * 512; d->writes++; d->sectors_wr += (int)cnt; }
         break; }
-    case 0x35: d->syncs++; break;                                           /* SYNCHRONIZE CACHE */
+    case 0x35:                                                            /* SYNCHRONIZE CACHE */
+        d->syncs++;
+        if (d->sync_phase_err) d->status = 2;
+        else { key = d->sync_key; asc = d->sync_asc; }
+        break;
     case 0x1E: break;                                                       /* PREVENT ALLOW MEDIUM REMOVAL */
     default: key = 5; asc = 0x20; break;
     }

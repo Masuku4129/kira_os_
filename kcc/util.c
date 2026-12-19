@@ -5,6 +5,7 @@
 #include <string.h>
 
 KCtx K;
+static volatile int kcc_active;
 
 size_t ka_mark(void) { return K.aused; }
 /* Сброс арены к метке: всё выделенное после ka_mark освобождается (ka_new обнуляет при выдаче, поэтому повторное использование безопасно). */
@@ -100,15 +101,20 @@ void kwarn(const char *file, int line, const char *fmt, ...) {
 }
 
 int kcc_compile_opts(const KCfg *cfg, const KOptions *options, void *mem, size_t memsz, const char *path, int emit_ir, KResult *res) {
+    memset(res, 0, sizeof *res);
+    if (__sync_lock_test_and_set(&kcc_active, 1)) {
+        res->err = "error: KCC already has an active compilation in this process; retry after it finishes";
+        return KCC_BUSY;
+    }
     memset(&K, 0, sizeof K);
     if (options) K.options = *options;
-    memset(res, 0, sizeof *res);
     K.abase = mem; K.acap = memsz; K.cfg = cfg;
     K.tokbudget = 4000000;
     if (setjmp(K.jb)) {
         res->err = K.err;
         res->warn = K.warn.p;
-        return 1;
+        __sync_lock_release(&kcc_active);
+        return KCC_ERROR;
     }
     K.srcpath = path;
     Token *t = preprocess(path);
@@ -128,7 +134,8 @@ int kcc_compile_opts(const KCfg *cfg, const KOptions *options, void *mem, size_t
         res->elf = elf; res->elflen = n;
     }
     res->warn = K.warn.p;
-    return 0;
+    __sync_lock_release(&kcc_active);
+    return KCC_OK;
 }
 
 int kcc_compile(const KCfg *cfg, void *mem, size_t memsz, const char *path, int emit_ir, KResult *res) {

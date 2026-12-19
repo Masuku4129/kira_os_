@@ -10,7 +10,7 @@
 import argparse, json, os, re, select, shutil, socket, subprocess, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import scenarios  # noqa: E402
+from qemu_diagnostics import summarize_qemu_log  # noqa: E402
 
 def host_http(port, path):
     """Запрос с машины-хозяина к серверу в гостевой системе (hostfwd): строка итога для журнала."""
@@ -109,7 +109,13 @@ class VM:
         self.notes = []
         self.prompt_ready = False
         self.prompt_search_from = 0
+        self.qemu_logs = []
         os.makedirs(out, exist_ok=True)
+        for name in os.listdir(out):
+            if name in ("qemu.log", "qemu-diagnostics.json") or re.fullmatch(r"qemu-phase-\d+\.log", name):
+                path = os.path.join(out, name)
+                if os.path.isfile(path) or os.path.islink(path):
+                    os.unlink(path)
         self.disk = os.path.join(out, "disk.img")
         shutil.copyfile(disk, self.disk)
         if sc.get("files"):                         # тестовые файлы (ci/mkfiles.py) - на диск машины
@@ -155,7 +161,7 @@ class VM:
              *self.boot_args(),
              "-chardev", f"socket,id=ser0,path={self.ser_path},server=on,wait=on", "-serial", "chardev:ser0",
              "-qmp", f"unix:{self.qmp_path},server=on,wait=off",
-             "-audiodev", "none,id=a0", "-d", "guest_errors", "-D", os.path.join(self.out, "qemu.log")]
+             "-audiodev", "none,id=a0", "-d", "guest_errors", "-D", self.qemu_logs[-1]["path"]]
         if not sc.get("reboot"):                    # сброс = выход QEMU (иначе виснущая перезагрузка не видна)
             a.append("-no-reboot")
         if sc.get("limbo"):                         # как Limbo на телефоне: эмуляция одним потоком, без KVM
@@ -183,7 +189,14 @@ class VM:
             a += ["-drive", f"if=none,id=stick,format=raw,file={fl}", "-device", f"usb-storage,bus={bus}{port},drive=stick,removable=on"]
         return a
 
+    def begin_qemu_log(self):
+        n = len(self.qemu_logs) + 1
+        name = "qemu.log" if n == 1 else f"qemu-phase-{n:02d}.log"
+        self.qemu_logs.append({"path": os.path.join(self.out, name), "qemu_offset": None,
+                               "serial_offset": None})
+
     def start(self):
+        self.begin_qemu_log()
         self.qemu = subprocess.Popen(self.args(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         deadline = time.time() + 30
         while not os.path.exists(self.ser_path):
@@ -227,6 +240,28 @@ class VM:
         self.phase_mark = len(self.log)
         self.start()
 
+    def mark_guest_ready(self, serial_offset):
+        record = self.qemu_logs[-1]
+        record["serial_offset"] = serial_offset
+        try:
+            record["qemu_offset"] = os.path.getsize(record["path"])
+        except OSError:
+            pass
+
+    def write_qemu_diagnostics(self):
+        reports = []
+        for record in self.qemu_logs:
+            try:
+                phase = summarize_qemu_log(record["path"], record["qemu_offset"])
+            except OSError as exc:
+                phase = {"path": os.path.basename(record["path"]), "error": str(exc)}
+            reports.append(dict(phase, serial_offset=record["serial_offset"]))
+        with open(os.path.join(self.out, "qemu-diagnostics.json"), "w", encoding="utf-8") as f:
+            json.dump({"version": 1, "logs": reports,
+                       "note": "QEMU guest_errors includes firmware and guest. Offsets are best-effort, not ownership attribution."},
+                      f, indent=2)
+            f.write("\n")
+
     def stop(self):
         for p in getattr(self, "daemons", []):
             p.terminate()
@@ -234,10 +269,13 @@ class VM:
             self.qmp_cmd({"execute": "quit"})
         except Exception:
             pass
-        try:
-            self.qemu.wait(timeout=10)
-        except Exception:
-            self.qemu.kill()
+        qemu = getattr(self, "qemu", None)
+        if qemu is not None:
+            try:
+                qemu.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                qemu.kill()
+                qemu.wait()
         with open(os.path.join(self.out, "serial.log"), "wb") as f:
             f.write(bytes(self.log))
 
@@ -375,6 +413,7 @@ def run(sc, args):
     try:
         vm.start()
         boot = vm.expect(re.escape(PROMPT.decode()), sc.get("boot_timeout", 90), 0)
+        vm.mark_guest_ready(boot)
         result["boot_seconds"] = round(time.time() - t0, 1)
         time.sleep(1.0)
         vm.screenshot("00-boot")
@@ -430,7 +469,8 @@ def run(sc, args):
                     raise Fail("relaunch: машина не выключилась сама")
                 vm.drain(0.5)
                 vm.restart(st["relaunch"])
-                vm.expect(re.escape(PROMPT.decode()), sc.get("boot_timeout", 90), vm.phase_mark)
+                boot = vm.expect(re.escape(PROMPT.decode()), sc.get("boot_timeout", 90), vm.phase_mark)
+                vm.mark_guest_ready(boot)
                 time.sleep(1.0)
                 mark = len(vm.log)
                 result["checks"].append({"relaunch": True, "ok": True})
@@ -493,6 +533,12 @@ def run(sc, args):
         result["error"] = f"{type(e).__name__}: {e}"
     finally:
         vm.stop()
+        try:
+            vm.write_qemu_diagnostics()
+            result["qemu_diagnostics"] = "qemu-diagnostics.json"
+        except OSError as exc:
+            result["qemu_diagnostics_error"] = str(exc)
+            print(f"QEMU diagnostics: {exc}", file=sys.stderr)
         result["seconds"] = round(time.time() - t0, 1)
         result["commands"] = vm.notes
         with open(os.path.join(out, "result.json"), "w") as f:
@@ -500,7 +546,24 @@ def run(sc, args):
     return result
 
 
+def select_scenarios(available, requested, unavailable, run_all):
+    names = {case["name"] for case in available}
+    selected_names = list(dict.fromkeys(
+        [case["name"] for case in available] + list(unavailable) if run_all else requested))
+    selected = [case for case in available if case["name"] in selected_names]
+    return selected, {
+        "requested": selected_names,
+        "selected": [case["name"] for case in selected],
+        "skipped": {name: unavailable[name] for name in selected_names if name not in names and name in unavailable},
+        "unknown": [name for name in selected_names if name not in names and name not in unavailable],
+    }
+
+
 def main():
+    # Scenario definitions prepare test fixture files and may fetch BSD sources.
+    # Import them only when running the CLI, not when importing the VM for tests.
+    import scenarios
+
     ap = argparse.ArgumentParser()
     ap.add_argument("--scenario", action="append", default=[])
     ap.add_argument("--all", action="store_true")
@@ -517,11 +580,19 @@ def main():
     a.kvm = os.access("/dev/kvm", os.R_OK | os.W_OK)
     if a.timeout_scale is None:
         a.timeout_scale = 1.0 if a.kvm else 6.0
-    chosen = scenarios.ALL if a.all else [s for s in scenarios.ALL if s["name"] in a.scenario]
-    if not chosen:
+    chosen, coverage = select_scenarios(scenarios.ALL, a.scenario, scenarios.UNAVAILABLE, a.all)
+    os.makedirs(a.out, exist_ok=True)
+    with open(os.path.join(a.out, "qemu-coverage.json"), "w", encoding="utf-8") as f:
+        json.dump(coverage, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    for name, reason in coverage["skipped"].items():
+        print(f"SKIP {name}: {reason}", file=sys.stderr)
+    for name in coverage["unknown"]:
+        print(f"FAIL unknown QEMU scenario: {name}", file=sys.stderr)
+    if not chosen and not coverage["skipped"]:
         print("нет сценариев (см. --list)")
         return 2
-    fails = 0
+    fails = len(coverage["unknown"])
     summary = []
     for sc in chosen:
         r = run(sc, a)
@@ -530,7 +601,6 @@ def main():
         print(line + ("" if r["ok"] else "\n     " + (r["error"] or "").replace("\n", "\n     ")), flush=True)
         summary.append(r)
         fails += not r["ok"]
-    os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "summary.json"), "w") as f:
         json.dump(summary, f, ensure_ascii=False, indent=1)
     return 1 if fails else 0
