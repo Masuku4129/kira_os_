@@ -273,6 +273,13 @@ jobs:
           nm -n kira.bin > sym/kira.sym
       - name: BIOS stage2 module boot and CRC regression
         run: bash tests/bios_boot_test.sh kira.bin
+      - name: GRUB mode selection and recovery with a copied system disk
+        run: python3 ci/grub_profile_vm.py --image kira-grub.iso --disk kira.disk --kfstool tools/kfstool --out ci-out/grub-profile
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kira-grub-profile
+          path: ci-out/grub-profile/
       - name: inspect kernel ELF program headers
         run: readelf -h -l kira.bin
       - name: build native UEFI loader (PE32+)
