@@ -139,3 +139,20 @@ const kbi_module_t* kbi_modules(const void* blob) {
     return h && h->modules_count
         ? (const kbi_module_t*)((const uint8_t*)blob + h->modules_off) : 0;
 }
+
+int kbi_cmdline_has(const void* blob, uint32_t available, const char* token) {
+    if (!token || !*token || kbi_validate(blob, available) != 0) return 0;
+    const kbi_header_t* h = (const kbi_header_t*)blob;
+    if (!h->cmdline_len) return 0;
+    const char* text = (const char*)blob + h->cmdline_off;
+    for (uint32_t i = 0; i < h->cmdline_len && text[i];) {
+        while (i < h->cmdline_len && (text[i] == ' ' || text[i] == '\t')) i++;
+        uint32_t begin = i;
+        while (i < h->cmdline_len && text[i] && text[i] != ' ' && text[i] != '\t') i++;
+        if (begin == i) return 0;
+        uint32_t n = 0;
+        while (n < i - begin && token[n] && text[begin + n] == token[n]) n++;
+        if (n == i - begin && !token[n]) return 1;
+    }
+    return 0;
+}

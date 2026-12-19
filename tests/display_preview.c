@@ -78,6 +78,9 @@ void prog_request(const char* n) { snprintf(spawned, sizeof spawned, "%s", n); }
 void prog_request_file(const char* n, const char* f) { (void)f; snprintf(spawned, sizeof spawned, "%s", n); }
 static char con_cmd[64]; static int con_n;
 int console_request(const char* l) { snprintf(con_cmd, sizeof con_cmd, "%s", l); con_n++; return 0; }
+static int saved_boot_profile;
+int console_saved_boot_profile(void) { return saved_boot_profile; }
+int console_set_boot_profile(int console) { saved_boot_profile = console; return 0; }
 
 /* ---- часы: пятница, 30 октября 2026, 13:05 ---- */
 int rtc_now(int32_t tz, rtc_time_t* t) { (void)tz; *t = (rtc_time_t){ 2026, 10, 30, 13, 5, 0 }; return 0; }
@@ -488,6 +491,10 @@ int main(int argc, char** argv) {
     CHECK(req_tz == 120 || req_tz == 240);
     MV.mode = 1; MV.fx_user = MIND_FX_AUTO; MV.tz_min = 180; mver++;
     run(3);
+    click_in(w_set, 475, 12 + 5 * 64 + 25); run(1);
+    CHECK(saved_boot_profile == 1);
+    click_in(w_set, 370, 12 + 5 * 64 + 25); run(1);
+    CHECK(saved_boot_profile == 0);
     save_shot("settings.ppm");
 
     /* «Главная»: все окна убраны, виден живой мозг; подсказка у значка */

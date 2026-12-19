@@ -227,12 +227,16 @@ void kernel_main(unsigned long magic, unsigned long addr) {
     // Экран необязателен. Раннее окно снимается до того, как драйвер дисплея сам
     // отобразит видеопамять; если драйвер не смог (формат пикселей, память), ранняя
     // консоль возвращается и показывает весь журнал, а не оставляет чёрный экран.
-    earlycon_stop();
-    if (display_init(addr) != 0) {
-        int ec_rc = earlycon_init(addr);
-        uart_print("[KIRA DISPLAY] Running without the graphical shell (");
-        uart_print(ec_rc == 0 ? "text console on screen" : "serial console only");
-        uart_print(").\n");
+    if (console_boot_requested(bootinfo, bootinfo_size)) {
+        uart_print("[KIRA DISPLAY] Console boot requested; graphical shell not started.\n");
+    } else {
+        earlycon_stop();
+        if (display_init(addr) != 0) {
+            int ec_rc = earlycon_init(addr);
+            uart_print("[KIRA DISPLAY] Running without the graphical shell (");
+            uart_print(ec_rc == 0 ? "text console on screen" : "serial console only");
+            uart_print(").\n");
+        }
     }
 
     if (keyboard_init() != 0)       kernel_panic("Keyboard IRQ registration failed");

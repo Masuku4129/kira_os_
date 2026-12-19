@@ -1,4 +1,5 @@
 #include "console.h"
+#include "bootinfo.h"
 #include "net.h"
 #include "kdrv.h"
 #include "hda.h"
@@ -535,6 +536,64 @@ static void cmd_telemetry(const char* arg) {
     uart_print(mind_sys_telemetry() ? "телеметрия построчно на экране: включена\n" : "телеметрия построчно на экране: выключена (идёт только в serial; цифры видны в окне «Разум»)\n");
 }
 
+#define BOOT_PROFILE_PATH "/var/boot-profile"
+
+static int cached_boot_profile = -1;
+static int boot_profile_write_busy;
+
+int console_saved_boot_profile(void) {
+    int mode = __atomic_load_n(&cached_boot_profile, __ATOMIC_ACQUIRE);
+    if (mode >= 0) return mode;
+    char value[2];
+    mode = vfs_read(BOOT_PROFILE_PATH, 0, value, sizeof value) == 1 && value[0] == 'C';
+    int unset = -1;
+    if (!__atomic_compare_exchange_n(&cached_boot_profile, &unset, mode, 0,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return unset;
+    return mode;
+}
+
+int console_set_boot_profile(int console) {
+    if ((console != 0 && console != 1) ||
+        __atomic_exchange_n(&boot_profile_write_busy, 1, __ATOMIC_ACQUIRE)) return -1;
+    char mode = console ? 'C' : 'D';
+    int r = vfs_write(BOOT_PROFILE_PATH, &mode, sizeof mode);
+    if (r == 0) __atomic_store_n(&cached_boot_profile, console, __ATOMIC_RELEASE);
+    __atomic_store_n(&boot_profile_write_busy, 0, __ATOMIC_RELEASE);
+    return r;
+}
+
+int console_boot_requested(const void* bootinfo, uint32_t available) {
+    /* An explicit desktop option provides recovery from a saved console profile. */
+    if (kbi_cmdline_has(bootinfo, available, "kira.boot=desktop")) return 0;
+    if (kbi_cmdline_has(bootinfo, available, "kira.boot=console")) return 1;
+    return console_saved_boot_profile();
+}
+
+static int bootmode_arg(const char* a, const char* word) {
+    while (*word && *a == *word) { a++; word++; }
+    if (*word) return 0;
+    while (*a == ' ' || *a == '\t') a++;
+    return !*a;
+}
+
+static void cmd_bootmode(const char* a) {
+    while (*a == ' ' || *a == '\t') a++;
+    if (!*a) {
+        uart_print(console_saved_boot_profile() ? "bootmode: saved console\n" : "bootmode: saved desktop\n");
+        return;
+    }
+    int mode;
+    if (bootmode_arg(a, "console")) mode = 1;
+    else if (bootmode_arg(a, "desktop")) mode = 0;
+    else { uart_print("bootmode: use console or desktop\n"); return; }
+    if (console_set_boot_profile(mode) != 0) {
+        uart_print("bootmode: failed to save profile\n");
+        return;
+    }
+    uart_print(mode ? "bootmode: console saved for the next boot\n" :
+                             "bootmode: desktop saved for the next boot\n");
+}
+
 static int word_eq(const char* a, const char* w) {
     while (*w && *a == *w) { a++; w++; }
     return !*w && (!*a || *a == ' ');
@@ -652,6 +711,7 @@ static const cmd_t cmds[] = {
     { "random",    0,   "генератор случайных чисел: источники и проба", cmd_random },
     { "poweroff",  0,   "выключить машину (опыт и диски сохраняются; ACPI S5 / PSCI)", cmd_poweroff },
     { "reboot",    0,   "перезагрузить машину (опыт и диски сохраняются)", cmd_reboot },
+    { "bootmode",  0,   "профиль следующей загрузки: bootmode console | desktop", cmd_bootmode },
     { "wasm",      0,   "wasm /путь.wasm: программа WebAssembly (один файл для x86-64 и ARM64; модули в /wasm)", cmd_wasm },
     { "view",      0,   "view /путь: просмотр файла (текст, PNG, BMP, PPM, двоичный) - как двойной щелчок в Проводнике", cmd_view },
     { "paint",     'b', "приложение Ring 3: холст (мышь, клавиши 1-8, c - очистить)", cmd_paint },

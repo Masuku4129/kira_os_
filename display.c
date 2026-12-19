@@ -79,6 +79,7 @@ static app_hit_t files_hover;
 static int set_hover = -1, files_drop = -1;
 static unsigned mind_page, mind_btn;
 static unsigned files_btn, set_btn;
+static int set_boot_notice;
 static char files_status[96];
 static uint64_t files_click_ns; static int files_click_panel = -1, files_click_row = -1;
 static struct { int on, panel, row, x, y; } drag;       /* файл тащат мышью на другую панель */
@@ -133,6 +134,7 @@ static void settings_state(app_settings_t* s) {
     s->telemetry = mind_sys_telemetry(); s->experience = experience_enabled(); s->irqc = platform_irq_name();
     s->cores = (int)sched_cpu_count(); s->ram_mb = (uint32_t)(pmm_get_total_memory_kb() / 1024);
     s->scr_w = scr->w; s->scr_h = scr->h; s->notify = notify_mode;
+    s->boot_console = console_saved_boot_profile(); s->boot_profile_status = set_boot_notice;
 }
 
 static void draw_settings(void) {
@@ -295,6 +297,7 @@ static void on_input(int id, int type, int x, int y, unsigned buttons) {
             } else if (h == 32 || h == 33) mind_sys_request_rtc_local(h - 32);
             else if (h == 40 || h == 41) mind_sys_set_telemetry(h - 40);
             else if (h >= 50 && h <= 52) notify_mode = h - 50;
+            else if (h == 60 || h == 61) set_boot_notice = console_set_boot_profile(h - 60) == 0 ? 1 : -1;
         }
         if (h != set_hover || press) { set_hover = h; draw_settings(); }
         return;
