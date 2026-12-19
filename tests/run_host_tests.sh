@@ -23,6 +23,10 @@ $CC $FLAGS -o $T/logic tests/logic_test.c immune.c sha256.c \
     -Wl,--defsym=text_start=text_area -Wl,--defsym=text_end=text_area+512
 $T/logic
 
+echo "== watchdog pause accounting =="
+$CC $FLAGS -o "$T/watchdog-timing" tests/watchdog_timing_test.c
+"$T/watchdog-timing"
+
 echo "== kernel heap (size classes, large page runs, ownership table, bad frees, random load, OOM) =="
 $CC $FLAGS -fsanitize=address,undefined -o $T/heap tests/heap_test.c heap.c
 $T/heap

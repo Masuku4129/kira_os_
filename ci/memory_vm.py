@@ -39,8 +39,18 @@ class Guest:
                 self.data.extend(buf)
                 self.log.write(buf)
                 self.log.flush()
-                if FATAL.search(self.data, tail):
-                    raise RuntimeError("guest reported a failed memory check or fatal error")
+                if fatal := FATAL.search(self.data, tail):
+                    # Save the remainder of an asynchronous diagnostic before stopping the guest.
+                    until = time.monotonic() + 0.6
+                    while time.monotonic() < until and select.select([self.p.stdout], [], [], 0.1)[0]:
+                        more = os.read(self.p.stdout.fileno(), 16384)
+                        if not more:
+                            break
+                        self.data.extend(more)
+                        self.log.write(more)
+                    self.log.flush()
+                    detail = self.data[fatal.start():].splitlines()[0].decode("utf-8", errors="replace")
+                    raise RuntimeError(f"guest memory run failed: {detail}")
         raise RuntimeError(f"timed out waiting for {pattern!r}")
 
     def command(self, name):

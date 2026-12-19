@@ -44,7 +44,11 @@ void watchdog_check(void) {
     uint64_t prev = __atomic_load_n(&last_check_tick, __ATOMIC_ACQUIRE);
     while (now > prev && !__atomic_compare_exchange_n(&last_check_tick, &prev, now, 1, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) { }
     if (prev && now > prev && now - prev > WATCHDOG_STALL) {
-        __atomic_fetch_add(&last_feed_tick, now - prev, __ATOMIC_ACQ_REL);
+        uint64_t feed = __atomic_load_n(&last_feed_tick, __ATOMIC_ACQUIRE);
+        while (feed < now) {
+            uint64_t credited = watchdog_pause_credit(feed, now, now - prev);
+            if (__atomic_compare_exchange_n(&last_feed_tick, &feed, credited, 1, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) break;
+        }
         __atomic_fetch_add(&watchdog_stalls, 1, __ATOMIC_RELAXED);
         if (now - prev > watchdog_stall_max) {
             /* Прерывание таймера приходит сразу, как только ядро снова включило прерывания: место, где оно застало
@@ -58,7 +62,7 @@ void watchdog_check(void) {
         }
     }
     uint64_t last = __atomic_load_n(&last_feed_tick, __ATOMIC_ACQUIRE);
-    if (timer_get_ticks() - last > WATCHDOG_TIMEOUT_LIMIT) {
+    if (watchdog_deadline_past(timer_get_ticks(), last, WATCHDOG_TIMEOUT_LIMIT)) {
         watchdog_trigger_panic("Watchdog timeout: System thread hang detected!");
     }
 }
