@@ -6,7 +6,7 @@ stage_android_disk() (
         printf 'Android disk: not a regular image: %s\n' "$target" >&2
         exit 1
     fi
-    staged=$(mktemp -- "${target}.stage.XXXXXXXX") || exit 1
+    staged=$(mktemp --tmpdir="$(dirname -- "$target")") || exit 1
     trap 'rm -f -- "$staged"' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM

@@ -28,7 +28,7 @@ if stage_android_disk "$target" "$fresh" apply_payload "$t/missing-app" 2>"$t/fa
     echo "Android disk: missing payload was not reported" >&2; exit 1
 fi
 cmp "$t/before.img" "$target"
-[[ -z "$(find "$t/Download" -name 'kira_disk.img.stage.*' -print -quit)" ]]
+[[ -z "$(find "$t/Download" -mindepth 1 ! -name kira_disk.img -print -quit)" ]]
 stage_android_disk "$target" "$fresh" apply_payload "$t/app"
 "$tool" "$target" cat /data/personal.txt >"$t/readback.txt"
 cmp "$t/personal.txt" "$t/readback.txt"

@@ -283,7 +283,7 @@ case "$1" in
             fi
             tools/kfstool "$disk" put /etc/ssl/drivers.index drivers/index.txt >/dev/null
         }
-        publish_dir=$(mktemp -d -- "$OUT/.kira-publish.XXXXXXXX")
+        publish_dir=$(mktemp -d --tmpdir="$OUT")
         trap 'rm -rf -- "$publish_dir"' EXIT
         trap 'exit 130' INT
         trap 'exit 143' TERM
