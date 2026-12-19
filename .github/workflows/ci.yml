@@ -402,6 +402,7 @@ jobs:
           set -o pipefail
           python3 ci/arm64_vm.py ci-out/arm64 2>&1 | tee arm64.txt
           python3 ci/memory_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out mem-ci-out/arm64
+          python3 ci/virtio_gpu_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out gpu-ci-out/arm64
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -412,6 +413,11 @@ jobs:
         with:
           name: memory-lifecycle-arm64
           path: mem-ci-out/arm64/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: virtio-gpu-arm64
+          path: gpu-ci-out/arm64/
 
   vm:
     needs: [detect-changes, build]
@@ -477,11 +483,19 @@ jobs:
       - name: memory lifecycle with a small RAM configuration
         if: matrix.shard == 0
         run: python3 ci/memory_vm.py --arch x86 --image kira.iso --disk kira.disk --out mem-ci-out/x86
+      - name: VirtIO graphics and console fallback
+        if: matrix.shard == 0
+        run: python3 ci/virtio_gpu_vm.py --arch x86 --image kira.iso --disk kira.disk --out gpu-ci-out/x86
       - uses: actions/upload-artifact@v4
         if: always() && matrix.shard == 0
         with:
           name: memory-lifecycle-x86
           path: mem-ci-out/x86/
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.shard == 0
+        with:
+          name: virtio-gpu-x86
+          path: gpu-ci-out/x86/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
