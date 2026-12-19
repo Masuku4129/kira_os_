@@ -356,6 +356,21 @@ int fdt_smmuv3_registers(const void* fdt, int provider, uint64_t* base, uint64_t
     return 0;
 }
 
+int fdt_pci_single_ecam_host(const void* fdt) {
+    if (!fdt) return -1;
+    const int root = fdt_root(fdt);
+    int host = -1, depth = 0;
+    for (int n = root; n >= 0; n = fdt_next_node(fdt, n, &depth)) {
+        if (!fdt_compatible(fdt, n, "pci-host-ecam-generic") || !fdt_node_enabled(fdt, n)) continue;
+        if (depth != 1 || host >= 0) return -1; /* No nested ranges or second segment. */
+        uint32_t domain = 0;
+        if (fdt_prop(fdt, n, "linux,pci-domain", 0) &&
+            (fdt_prop_u32(fdt, n, "linux,pci-domain", &domain) || domain != 0)) return -1;
+        host = n;
+    }
+    return host;
+}
+
 /* Read-only lookup for the single-controller, PCI requester-ID scope of our
  * first SMMUv3 backend. Masked aliases and overlapping output ranges are
  * refused: they cannot establish a one-requester/one-stream relationship. */
