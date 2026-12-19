@@ -1398,18 +1398,21 @@ static void draw_launcher(surface_t* c, int ox, int oy) {
     int first = l_sel < rows ? 0 : l_sel - rows + 1;
     int ph = 76 + (visible ? visible : 1) * 36;
     ui_round_rect(c, px + 4 + ox, py + 8 + oy, pw, ph, 18, 0x00000000, 110);          /* тень */
-    ui_round_rect(c, px + ox, py + oy, pw, ph, 18, TH_BAR0, 244);
-    ui_round_frame(c, px + ox, py + oy, pw, ph, 18, TH_CYAN, 110);
+    ui_round_rect(c, px + ox, py + oy, pw, ph, 18, TH_SPATIAL_GLASS, TH_SPATIAL_GLASS_ALPHA);
+    ui_round_frame(c, px + ox, py + oy, pw, ph, 18, TH_SPATIAL_ACCENT, 110);
     ui_round_rect(c, px + 14 + ox, py + 12 + oy, pw - 28, 40, 12, TH_TRACK, 255);
     if (lq_n) ui_text_fit(c, px + 28 + ox, py + 22 + oy, lq, pw - 60, TH_TEXT);
     else gfx_text(c, px + 28 + ox, py + 22 + oy, "Найти программу...", TH_TEXT_FAINT, -1);
-    if (lq_n) { int cw = gfx_text_width(lq); gfx_rect(c, px + 29 + cw + ox, py + 22 + oy, 2, 18, TH_CYAN); }
+    if (lq_n) { int cw = gfx_text_width(lq); gfx_rect(c, px + 29 + cw + ox, py + 22 + oy, 2, 18, TH_SPATIAL_FOCUS); }
     if (!l_nm) { gfx_text(c, px + 28 + ox, py + 70 + oy, "Ничего не найдено", TH_TEXT_DIM, -1); return; }
     for (int k = first; k < first + visible; k++) {
         int i = l_match[k], ry = py + 62 + (k - first) * 36;
-        if (k == l_sel) { ui_round_rect(c, px + 10 + ox, ry + oy, pw - 20, 32, 10, TH_CYAN, 38); ui_round_frame(c, px + 10 + ox, ry + oy, pw - 20, 32, 10, TH_CYAN, 120); }
+        if (k == l_sel) {
+            ui_round_rect(c, px + 10 + ox, ry + oy, pw - 20, 32, 10, TH_SPATIAL_ACCENT, 38);
+            ui_round_frame(c, px + 10 + ox, ry + oy, pw - 20, 32, 10, TH_SPATIAL_FOCUS, 180);
+        }
         icon_draw(c, px + 34 + ox, ry + 16 + oy, 20, side[i].icon, side[i].color, 0);
-        ui_text_fit(c, px + 56 + ox, ry + 8 + oy, side[i].label, pw / 3, k == l_sel ? TH_CYAN : TH_TEXT);
+        ui_text_fit(c, px + 56 + ox, ry + 8 + oy, side[i].label, pw / 3, k == l_sel ? TH_SPATIAL_FOCUS : TH_TEXT);
         if (side[i].desc) ui_text_fit(c, px + 56 + pw / 3 + 10 + ox, ry + 8 + oy, side[i].desc, pw - pw / 3 - 90, TH_TEXT_DIM);
         if (wm_find(side[i].tag) >= 0) gfx_text(c, px + pw - 40 + ox, ry + 8 + oy, "\xE2\x97\x8F", TH_GREEN, -1);
     }

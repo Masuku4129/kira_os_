@@ -37,16 +37,18 @@ static void shape(const pen_t* p, int kind) {
         break;
     }
     case ICON_FOLDER: {
-        static const int f[] = { 6, 16, 24, 16, 30, 22, 58, 22, 58, 52, 6, 52 };
-        poly(p, f, 6, 1);
-        ln(p, 6, 28, 58, 28);
+        /* Spatial 01 folder.svg, rounded corners sampled on the native 64-unit grid. */
+        static const int f[] = { 5, 16, 7, 12, 11, 11, 24, 11, 32, 19, 53, 19, 57, 20, 59, 24,
+                                 59, 48, 57, 52, 53, 53, 11, 53, 7, 52, 5, 48 };
+        poly(p, f, 14, 1);
         break;
     }
     case ICON_FILE: {
-        static const int f[] = { 14, 6, 40, 6, 52, 18, 52, 58, 14, 58 };
+        /* Spatial 01 file.svg; keep the folded corner and the two text strokes. */
+        static const int f[] = { 13, 8, 37, 8, 51, 21, 51, 56, 13, 56 };
         poly(p, f, 5, 1);
-        ln(p, 40, 6, 40, 18); ln(p, 40, 18, 52, 18);
-        ln(p, 22, 32, 44, 32); ln(p, 22, 42, 44, 42);
+        ln(p, 37, 8, 37, 21); ln(p, 37, 21, 51, 21);
+        ln(p, 24, 32, 40, 32); ln(p, 24, 43, 35, 43);
         break;
     }
     case ICON_AI: {

@@ -87,8 +87,8 @@ jobs:
               "gui": infra or any(
                   p in {"wm.c", "gfxui.c", "gfx2d.c", "font8x16.c", "icons.c",
                         "brainfx.c", "apps.c", "dock.c", "display.c", "framegov.c", "apps.h",
-                        "mind_sys.h", "explorer.c", "fm.c", "mind_view.c"}
-                  or p.startswith(("tests/wm", "tests/ui", "tests/display_preview"))
+                        "mind_sys.h", "explorer.c", "fm.c", "mind_view.c", "theme.h"}
+                  or p.startswith(("tests/wm", "tests/ui", "tests/display_preview", "tests/spatial_tokens", "docs/ui/"))
                   for p in changed
               ),
               "mind": infra or any(
@@ -509,6 +509,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ci-out
+          python3 tests/spatial_tokens_test.py
           gcc -O1 -g -Wall -Werror -DKIRA_HOST_TEST -I. -Iarch/x86_64 -no-pie -o /tmp/kira-wm tests/wm_test.c wm.c gfxui.c gfx2d.c font8x16.c icons.c brainfx.c
           /tmp/kira-wm 2>&1 | tee ci-out/gui-regression.log
           gcc -O1 -g -Wall -Werror -DKIRA_HOST_TEST -I. -Iarch/x86_64 -no-pie -fsanitize=address,undefined -o /tmp/kira-ui tests/ui_test.c gfxui.c gfx2d.c font8x16.c -lm

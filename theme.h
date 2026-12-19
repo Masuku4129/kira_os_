@@ -14,7 +14,7 @@
 #define TH_BAR1       0x00111F32u
 #define TH_PANEL0     0x001A2940u   /* заголовок окна */
 #define TH_PANEL1     0x00121F32u   /* рамка/корпус окна */
-#define TH_CONTENT    0x000B1626u   /* содержимое окон */
+#define TH_CONTENT    0x0011162Bu   /* непрозрачный фон Spatial 01 */
 #define TH_TILE       0x0016263Bu   /* плитки запуска */
 #define TH_BORDER     0x002B3D57u
 #define TH_GRID       0x00213B58u
@@ -29,9 +29,15 @@
 #define TH_PINK       0x00F08BB9u
 
 /* Текст: высокий контраст основного текста, мягкие вторичные подписи */
-#define TH_TEXT       0x00F0F4FAu
-#define TH_TEXT_DIM   0x00AAB9CCu
+#define TH_TEXT       0x00F6F7FFu
+#define TH_TEXT_DIM   0x00AAB5CFu
 #define TH_TEXT_FAINT 0x007889A2u
+
+/* Spatial 01: docs/ui/spatial-01.tokens.json; semantic status colours stay separate. */
+#define TH_SPATIAL_ACCENT      0x00939DFFu
+#define TH_SPATIAL_FOCUS       0x0095DFFFu
+#define TH_SPATIAL_GLASS       0x0011162Bu
+#define TH_SPATIAL_GLASS_ALPHA 238
 
 /* Общие компоненты приложений: карточки, кнопки, строки и полосы состояния */
 #define TH_CARD       0x00132135u
