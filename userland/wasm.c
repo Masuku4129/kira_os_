@@ -10,6 +10,8 @@
    fd_write (fd 1, 2 - консоль), fd_close/fd_seek/fd_fdstat_get (только fd 0-2), proc_exit, clock_time_get (только монотонные часы),
    args и environ (пусты). Остальное WASI (файлы, сокеты, random_get) не поддержано: такой импорт отвергается при загрузке.
    Запуск: wasm /путь/к/модулю.wasm (или двойной щелчок по .wasm в Проводнике). */
+/* Передать код гостя ядру и сохранить обычный путь завершения процесса. */
+#define KIRA_ENTRY_USE_UMAIN_STATUS
 #include "kira.h"
 KIRA_ENTRY()
 
