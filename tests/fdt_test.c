@@ -65,7 +65,17 @@ static unsigned build(void) {
       end();
       begin("pcie@10000000"); pstr("compatible", "pci-host-ecam-generic", sizeof "pci-host-ecam-generic");
         { uint32_t m[] = { 0x100, 17, 0x300, 16, 0x200, 17, 0x400, 16 }; pcells("iommu-map", m, 8); }
-        p1("iommu-map-mask", 0xFFFFFFFFu);
+        p1("linux,pci-domain", 0); p1("iommu-map-mask", 0xFFFFFFFFu);
+      end();
+      begin("pcie-disabled@20000000");
+        pstr("compatible", "pci-host-ecam-generic", sizeof "pci-host-ecam-generic");
+        pstr("status", "fail", 5);
+      end();
+      begin("pci-bus-test");
+        begin("pcie-nested@30000000");
+          pstr("compatible", "pci-host-ecam-generic", sizeof "pci-host-ecam-generic");
+          pstr("status", "fail", 5);
+        end();
       end();
       begin("chosen"); pstr("stdout-path", "/pl011@9000000", 15); pstr("bootargs", "console=ttyAMA0", 16); end();
     end();
@@ -118,6 +128,28 @@ int main(void) {
     int cpus = fdt_find_path(blob, "/cpus");
     CHECK(cpus >= 0 && fdt_count_type(blob, cpus, "cpu") == 4);  /* cpu-map не ядро */
     int pci = fdt_find_path(blob, "/pcie");
+    CHECK(fdt_pci_single_ecam_host(blob) == pci);
+    uint8_t* segment = (uint8_t*)fdt_prop(blob, pci, "linux,pci-domain", 0);
+    CHECK(segment != 0);
+    if (segment) {
+        be(segment, 1);
+        CHECK(fdt_pci_single_ecam_host(blob) < 0);
+        be(segment, 0);
+    }
+    int second = fdt_find_path(blob, "/pcie-disabled");
+    int nested = fdt_find_path(blob, "/pci-bus-test/pcie-nested");
+    uint8_t* state2 = (uint8_t*)fdt_prop(blob, second, "status", 0);
+    uint8_t* state3 = (uint8_t*)fdt_prop(blob, nested, "status", 0);
+    CHECK(state2 && state3);
+    if (state2 && state3) {
+        memcpy(state2, "okay", 5);
+        CHECK(fdt_pci_single_ecam_host(blob) < 0);
+        memcpy(state2, "fail", 5);
+        memcpy(state3, "okay", 5);
+        CHECK(fdt_pci_single_ecam_host(blob) < 0);
+        memcpy(state3, "fail", 5);
+    }
+    CHECK(fdt_pci_single_ecam_host(blob) == pci);
     int smmu = fdt_find_path(blob, "/smmuv3");
     int provider = -1;
     uint32_t sid = 0;
