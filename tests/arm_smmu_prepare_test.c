@@ -231,6 +231,31 @@ int main(void)
     CHECK(kira_smmu_v3_disable(&smmu, &p) == KIRA_SMMU_OK);
     puts("arm_smmu: deny-only STE publish/revoke, ring boundary and incomplete fence (PASS)");
 
+    /* Withhold the stop ACK while the simulated controller is still active. */
+    reset_test_platform();
+    p = platform(); model = &smmu; ack_control = 1;
+    CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_OK);
+    const uint32_t producer_before_stop = smmu.cmdq_producer;
+    const void *stream_before_stop = smmu.stream_table;
+    const void *cmd_before_stop = smmu.cmdq;
+    const void *event_before_stop = smmu.evtq;
+    ack_control = 0;
+    CHECK(kira_smmu_v3_disable(&smmu, &p) == KIRA_SMMU_TIMEOUT);
+    CHECK(smmu.enabled && smmu.cmdq_failed);
+    CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_HARDWARE_ERROR);
+    CHECK(kira_smmu_v3_sync(&smmu, &p) == KIRA_SMMU_HARDWARE_ERROR);
+    CHECK(kira_smmu_v3_set_deny(&smmu, &p, 0, 1) == KIRA_SMMU_HARDWARE_ERROR);
+    CHECK(smmu.cmdq_producer == producer_before_stop && seen_sync == 1 && seen_cfgi == 0);
+    CHECK(smmu.stream_table == stream_before_stop && smmu.cmdq == cmd_before_stop &&
+          smmu.evtq == event_before_stop && alloc_calls == 3 && free_calls == 0);
+    ack_control = 1;
+    CHECK(kira_smmu_v3_disable(&smmu, &p) == KIRA_SMMU_OK && !smmu.enabled && !smmu.cmdq_failed);
+    CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_sync(&smmu, &p) == KIRA_SMMU_OK && seen_sync == 3);
+    CHECK(kira_smmu_v3_disable(&smmu, &p) == KIRA_SMMU_OK && free_calls == 0);
+    puts("arm_smmu: missing stop ACK blocks commands and retains control allocations (PASS)");
+
     /* Hardware with a narrower SID field must not expose unreachable STEs. */
     reset_test_platform();
     *(uint32_t *)(registers_page + 0x0004u) = (8u << 21) | (8u << 16) | 4u;

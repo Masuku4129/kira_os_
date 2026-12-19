@@ -540,8 +540,12 @@ int kira_smmu_v3_disable(struct kira_smmu *smmu,
     rc = smmu_wait_mask(smmu, SMMU_CR0ACK,
                         SMMU_CR0ACK_SMMUEN | SMMU_CR0ACK_EVENTQEN |
                         SMMU_CR0ACK_CMDQEN, 0, platform);
-    if (rc != KIRA_SMMU_OK)
+    if (rc != KIRA_SMMU_OK) {
+        /* A stop request alone does not establish that the controller is idle.
+           Keep the control allocations owned and refuse further publication. */
+        smmu->cmdq_failed = 1;
         return rc;
+    }
 
     smmu->enabled = 0;
     smmu->cmdq_failed = 0;
