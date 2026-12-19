@@ -285,6 +285,26 @@ int main(void) {
               !strcmp(verify, "privet, kira"));
     }
 
+    /* A real VFS flush goes through FAT, BOT and REQUEST SENSE. */
+    CHECK(vfs_set_read_only(0, 0) == 0);
+    CHECK(vfs_flush(0) == 0);
+    stick.sync_key = 3; stick.sync_asc = 0x0C;                           /* medium write error */
+    CHECK(vfs_flush(0) == KFS_ERR_IO && vfs_set_read_only(0, 1) == KFS_ERR_IO);
+    CHECK(vfs_mounts(vi, 4) == 1 && !vi[0].read_only);
+    stick.sync_key = 5; stick.sync_asc = 0x20;                           /* unsupported opcode */
+    CHECK(vfs_flush(0) == 0);
+    stick.sense_format = 0x72;                                          /* current descriptor format */
+    CHECK(vfs_flush(0) == 0);
+    stick.sense_format = 0x73;                                          /* deferred, not this opcode */
+    CHECK(vfs_flush(0) == KFS_ERR_IO);
+    stick.sense_format = 0; stick.sense_short = 1;
+    CHECK(vfs_flush(0) == KFS_ERR_IO);                                   /* qualifier absent */
+    stick.sense_short = 0; stick.sync_phase_err = 1;
+    CHECK(vfs_flush(0) == KFS_ERR_IO);
+    stick.sync_phase_err = 0; stick.sync_key = 0; stick.sync_asc = 0;
+    CHECK(vfs_flush(0) == 0 && vfs_set_read_only(0, 1) == 0);             /* recovery and retry */
+    puts("usbmsc: cache flush propagates medium, deferred and transport errors");
+
     /* ---- извлечение: флешку вынули из хаба ---- */
     mhub_unplug(&hub, 2);
     spin(3);

@@ -72,9 +72,15 @@ static int bot(msc_t* m, const uint8_t* cb, int cblen, void* data, uint32_t len,
     return csw[12];
 }
 
+static int request_sense(msc_t* m, uint8_t s[18]) {
+    uint8_t cb[6] = { 0x03, 0, 0, 0, 18, 0 };
+    mset(s, 0, 18);
+    return bot(m, cb, 6, s, 18, 1);
+}
+
 static int sense(msc_t* m, uint8_t* key, uint8_t* asc) {
-    uint8_t cb[6] = { 0x03, 0, 0, 0, 18, 0 }, s[18]; mset(s, 0, sizeof s);
-    int r = bot(m, cb, 6, s, 18, 1);
+    uint8_t s[18];
+    int r = request_sense(m, s);
     *key = s[2] & 15; *asc = s[12];
     return r;
 }
@@ -165,8 +171,21 @@ static int sync_fn(void* a) {
     msc_t* m = (msc_t*)a;
     if (m->gone) return -1;
     uint8_t cb[10] = { 0x35 };
-    bot(m, cb, 10, 0, 0, 0);                                           /* не все флешки умеют - не ошибка */
-    return 0;
+    int r = bot(m, cb, 10, 0, 0, 0);
+    if (r <= 0) return r;
+    uint8_t s[18];
+    if (request_sense(m, s) != 0 || m->got < 8) return -1;
+    /* Preserve compatibility only for current ILLEGAL REQUEST / INVALID COMMAND
+       OPERATION CODE (05/20/00), never deferred or truncated sense data. */
+    switch (s[0] & 0x7f) {
+    case 0x70:
+        if (m->got >= 14 && s[7] >= 6 && (s[2] & 15) == 5 && s[12] == 0x20 && s[13] == 0) return 0;
+        break;
+    case 0x72:
+        if ((s[1] & 15) == 5 && s[2] == 0x20 && s[3] == 0) return 0;
+        break;
+    }
+    return -1;
 }
 static int blk_fl(blk_dev_t* b) { msc_t* m = (msc_t*)b->priv; return m->gone ? -1 : usb_call(sync_fn, m); }
 
