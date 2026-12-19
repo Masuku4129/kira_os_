@@ -14,13 +14,21 @@ static const char *read_mem(void *ud, const char *path, size_t *len) {
     return s;
 }
 
-static int compile(const char *main_src, const char *header_src, const KOptions *options, int emit, void *arena, size_t arena_size, KResult *res) {
+static int compile(const char *target, const char *main_src, const char *header_src, const KOptions *options, int emit, void *arena, size_t arena_size, KResult *res) {
     MemFS fs = { main_src, header_src };
-    KCfg cfg = { read_mem, &fs, NULL, 0, NULL, 0, "x86_64", NULL };
+    KCfg cfg = { read_mem, &fs, NULL, 0, NULL, 0, target, NULL };
     return kcc_compile_opts(&cfg, options, arena, arena_size, "main.c", emit, res);
 }
 
+static int elf_matches(const KResult *res, unsigned type, unsigned machine) {
+    if (!res->elf || res->elflen < 64 || memcmp(res->elf, "\177ELF\2\1", 6) != 0) return 0;
+    const unsigned char *h = res->elf;
+    return (h[16] | (unsigned)h[17] << 8) == type &&
+           (h[18] | (unsigned)h[19] << 8) == machine;
+}
+
 int main(void) {
+    enum { ET_REL = 1, ET_EXEC = 2, EM_X86_64 = 62, EM_AARCH64 = 183 };
     static unsigned char arena[16u * 1024u * 1024u];
     KResult first, second;
     const char *with_header =
@@ -34,7 +42,7 @@ int main(void) {
         "#endif\n"
         "int main(void) { return __COUNTER__; }\n";
 
-    if (compile(with_header, header, NULL, 1, arena, sizeof arena, &first) != 0) {
+    if (compile("x86_64", with_header, header, NULL, 1, arena, sizeof arena, &first) != 0) {
         fprintf(stderr, "first compilation failed: %s\n", first.err ? first.err : "unknown");
         return 1;
     }
@@ -42,7 +50,7 @@ int main(void) {
         fputs("first compilation produced no main IR\n", stderr);
         return 1;
     }
-    if (compile(without_header, header, NULL, 1, arena, sizeof arena, &second) != 0) {
+    if (compile("x86_64", without_header, header, NULL, 1, arena, sizeof arena, &second) != 0) {
         fprintf(stderr, "second compilation failed: %s\n", second.err ? second.err : "unknown");
         return 1;
     }
@@ -51,18 +59,23 @@ int main(void) {
         return 1;
     }
     KOptions object_options = {0}, default_options = {0};
-    KResult object_result, executable_result;
+    KResult object_result, arm_result, executable_result;
     object_options.obj = 1;
-    if (compile(without_header, header, &object_options, 2, arena, sizeof arena, &object_result) != 0 ||
-        !object_result.elf || object_result.elflen < 18 || object_result.elf[16] != 1 || object_result.elf[17] != 0) {
+    if (compile("x86_64", without_header, header, &object_options, 2, arena, sizeof arena, &object_result) != 0 ||
+        !elf_matches(&object_result, ET_REL, EM_X86_64)) {
         fputs("object-mode option was not applied to its compilation\n", stderr);
         return 1;
     }
-    if (compile(without_header, header, &default_options, 2, arena, sizeof arena, &executable_result) != 0 ||
-        !executable_result.elf || executable_result.elflen < 18 || executable_result.elf[16] != 2 || executable_result.elf[17] != 0) {
+    if (compile("aarch64", without_header, header, &default_options, 2, arena, sizeof arena, &arm_result) != 0 ||
+        !elf_matches(&arm_result, ET_EXEC, EM_AARCH64)) {
+        fputs("switch to ARM64 failed or x86-64 settings leaked\n", stderr);
+        return 1;
+    }
+    if (compile("x86_64", without_header, header, &default_options, 2, arena, sizeof arena, &executable_result) != 0 ||
+        !elf_matches(&executable_result, ET_EXEC, EM_X86_64)) {
         fputs("compiler options leaked between object and executable compilations\n", stderr);
         return 1;
     }
-    puts("KCC compilation-context sequential isolation: PASS");
+    puts("KCC compilation-context isolation: x86-64 ET_REL -> ARM64 ET_EXEC -> x86-64 ET_EXEC PASS");
     return 0;
 }
