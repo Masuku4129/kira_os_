@@ -602,6 +602,12 @@ def _bsd_dma_sc(name, about, pci, ifname, qdev, irq=True):
         {"sleep": 6},
         {"log": [r"bsdrt: прерывания: INTx по событию", r"bsdrt: %s: tx [1-9][0-9]* rx [1-9][0-9]* .* irq [1-9][0-9]*" % ifname]} if irq else
         {"log": [r"bsdrt: прерывания: опрос раз в 10 мс", r"bsdrt: %s: tx [1-9][0-9]* rx [1-9][0-9]* " % ifname]},
+        *([
+            {"cmd": "drv stop bsdpcn", "must": [r"останавливаю drv-bsdpcn"]},
+            {"sleep": 2},
+            {"log": [r"\[KIRA DRV\] bsdpcn: возвращено памяти DMA и колец (?P<returned>[1-9][0-9]*) из (?P=returned) стр\..*утечек нет"]},
+            {"cmd": "drv", "must": [r"драйвер bsdpcn не работает"]},
+        ] if name == "drv-bsd-pcn" else []),
         {"log_forbid": [r"bsdrt: .*FAIL", r"bsd panic", r"irq [0-9]{5,}", r"\[KIRA IOMMU\] DMA fault", r"00:03\.0 .*NOT isolated: (named|no active|domain setup)",
                         r"00:03\.0 back to passthrough"] + NO_ERR},
         {"responsive": "status", "within": 5},
