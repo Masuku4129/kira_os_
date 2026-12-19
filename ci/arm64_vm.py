@@ -2,9 +2,21 @@
 """Стенд ARM64: QEMU virt (эмуляция TCG), последовательный порт на stdio. Каждый сценарий - машина с другим
 железом (GICv2/GICv3, число ядер, ОЗУ, процессор, вход на EL1 или EL2); ядро обязано найти всё по дереву устройств.
 Итог - ci-out/arm64-<имя>/serial.log и result.json."""
-import json, os, re, select, shutil, socket, struct, subprocess, sys, time, zlib
+import hashlib, json, os, re, select, shutil, socket, struct, subprocess, sys, time, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mkfiles import SUMS as mkfiles_sums
+
+# Same real RTL8139 recipe as the x86 drvget-rl scenario. Serve it only to
+# the QEMU guest through the existing local TLS mirror; no real NIC is used.
+DRV_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "drivers", "net"))
+
+def drv_recipe_hash():
+    h = hashlib.sha256()
+    for name in ("drvget.rec", "rtl8139_kdrv.c", "rtl8139.c", "rtl8139.h"):
+        with open(os.path.join(DRV_ROOT, name), "rb") as f:
+            data = f.read()
+        h.update(name.encode() + b"\0" + struct.pack("<Q", len(data)) + data)
+    return h.hexdigest()[:8]
 
 READY = r"\[KIRA ARM64\] Ready\."
 COMMON = [r"MMU on: identity map", r"generic timer verified: ([5-9]\d|1[0-4]\d) ticks in 200 ms",
@@ -151,6 +163,22 @@ SC = [
                ("drv start edu", [r"драйвер запущен как drv-edu"]),
                ("@log drvedu: PASS", []),
                ("status", [r"interrupts: GICv3"])]),
+    # KCC has to build a genuine AArch64 driver inside the OS. An emulated RTL8139
+    # is present only to verify that activation stays blocked without DMA isolation.
+    dict(name="arm64-drvget", m="virt,gic-version=3", cpu="cortex-a72", smp=2, mem="1G",
+         disk="virtio-blk-pci", net="virtio", driver_recipe=True, timeout=240,
+         extra=["-netdev", "user,id=rl0,restrict=on", "-device", "rtl8139,netdev=rl0,romfile="],
+         must=[r"Processors online: 2 of 2"],
+         forbid=[r"драйвер запущен как drv-rl", r"drv-rl pid", r"rl: network interface registered"],
+         cmds=[("@sleep 6", []),
+               ("drvget install https://10.0.2.100/drvget.rec",
+                [r"лицензия:   заявлена BSD-3-Clause", r"Установка НЕ выполнена", r"drvget confirm rl @DRV_SET@"]),
+               ("@sleep 2", []),
+               ("drvget confirm rl @DRV_SET@", [r"встроенным kcc \(aarch64\)", r"собрано, образ ELF \d+ байт",
+                                                 r"установлено: /drv/rl\.kdrv и /drv/rl\.rec"]),
+               ("@sleep 2", []), ("drvget verify rl", [r"verify rl: OK"]),
+               ("drv start rl", [r"DMA/MSI запрещены — изоляция IOMMU для устройства не настроена; драйвер НЕ запущен"]),
+               ("df", [r"KiraFS"]), ("@exit poweroff", [])]),
     # Окно «Драйверы» (drvman) на ARM64: список PCI читается вызовом ядра (CAP_PCILIST), пакеты /drv и итог сверки, остановка и запуск драйвера edu
     # через менеджер ядра; экран virtio-gpu, чтобы окно действительно создавалось. Строки drvman печатает тот же код, что рисует окно.
     dict(name="arm64-drvman", m="virt,gic-version=3", cpu="cortex-a72", smp=2, mem="512M", disk="virtio-blk-pci", gui=True,
@@ -304,8 +332,12 @@ def run(sc, out):
         srv = os.path.abspath(os.path.join(os.path.dirname(__file__), "http_once.py"))
         nic = "virtio-net-pci" if sc["net"] == "virtio" else "e1000"
         tls = os.path.abspath(os.path.join(os.path.dirname(__file__), "https_once.py"))
-        args += ["-netdev", f"user,id=n0,guestfwd=tcp:10.0.2.100:80-cmd:python3 {srv},guestfwd=tcp:10.0.2.100:443-cmd:python3 {tls} --chain {os.path.abspath("ci-out/tlschain")},guestfwd=tcp:10.0.2.100:8443-cmd:python3 {tls} --self {os.path.abspath("ci-out/tlschain")},hostfwd=tcp:127.0.0.1:18081-:8080,hostfwd=udp:127.0.0.1:18083-:9000",
-                 "-device", f"{nic},netdev=n0"]
+        mirror = f" --serve {DRV_ROOT}" if sc.get("driver_recipe") else ""
+        hostfwd = "" if sc.get("driver_recipe") else ",hostfwd=tcp:127.0.0.1:18081-:8080,hostfwd=udp:127.0.0.1:18083-:9000"
+        net_rom = ",romfile=" if sc.get("driver_recipe") else ""
+        restrict = ",restrict=on" if sc.get("driver_recipe") else ""
+        args += ["-netdev", f"user,id=n0{restrict},guestfwd=tcp:10.0.2.100:80-cmd:python3 {srv},guestfwd=tcp:10.0.2.100:443-cmd:python3 {tls} --chain {os.path.abspath("ci-out/tlschain")}{mirror},guestfwd=tcp:10.0.2.100:8443-cmd:python3 {tls} --self {os.path.abspath("ci-out/tlschain")}{hostfwd}",
+                 "-device", f"{nic},netdev=n0{net_rom}"]
     else:
         args += ["-nic", "none"]
     qmp_path = os.path.join(d, "qmp.sock")
@@ -351,7 +383,10 @@ def run(sc, out):
                 if not re.search(rx, text): err = f"нет «{rx}»"; break
             q = Qmp(qmp_path) if (sc.get("gui") or sc.get("qmp")) and not err else None
             if not err:
+                recipe_hash = drv_recipe_hash() if sc.get("driver_recipe") else ""
                 for cmd, must in sc["cmds"]:
+                    cmd = cmd.replace("@DRV_SET@", recipe_hash)
+                    must = [rx.replace("@DRV_SET@", recipe_hash) for rx in must]
                     start = len(log)
                     if cmd.startswith("@sleep "):
                         pump(float(cmd[7:])); continue
@@ -421,8 +456,8 @@ def run(sc, out):
                     else:
                         for ch in cmd + "\r":
                             p.stdin.write(ch.encode()); p.stdin.flush(); time.sleep(0.01)
-                    end = time.time() + 60
-                    while time.time() < end:                 # ждать, пока сбудется всё нужное (или 60 с)
+                    end = time.time() + sc.get("timeout", 60)
+                    while time.time() < end:                 # ждать, пока сбудется всё нужное
                         part = log[start:].decode(errors="replace")
                         if all(re.search(rx, part) for rx in must) or re.search(r"RESULT: FAIL|exception on core", part): break
                         pump(0.3)
@@ -434,8 +469,23 @@ def run(sc, out):
             if not err:
                 text = log.decode(errors="replace")
                 forbid = [x for x in NO_ERR if not (sc.get("fault") and x == r"exception on core") and x not in sc.get("allow", [])]
-                for rx in forbid:
+                for rx in forbid + sc.get("forbid", []):
                     if re.search(rx, text): err = f"в журнале «{rx}»"; break
+            if not err and sc.get("driver_recipe"):
+                # The guest has powered off, so the disk contents are stable.
+                try:
+                    pkg = subprocess.check_output(["tools/kfstool", img, "cat", "/drv/rl.kdrv"], timeout=10)
+                    if len(pkg) < 8:
+                        raise ValueError("short package")
+                    magic, fmt, off = struct.unpack_from("<4sHH", pkg)
+                    elf = pkg[off:]
+                    if (magic, fmt, off) != (b"KDRV", 1, 136) or len(elf) < 64 or elf[:6] != b"\x7fELF\x02\x01":
+                        raise ValueError("invalid KDRV v1 / ELF64 LE header")
+                    if struct.unpack_from("<H", elf, 18)[0] != 183:   # EM_AARCH64
+                        raise ValueError("ELF e_machine is not AArch64")
+                    log += b"[HOST] guest-built KDRV contains an AArch64 ELF64 (EM_AARCH64)\n"
+                except (ValueError, subprocess.SubprocessError) as exc:
+                    err = f"проверка собранного KDRV: {exc}"
     finally:
         p.kill(); p.wait()
         open(os.path.join(d, "serial.log"), "wb").write(log)
