@@ -1083,7 +1083,10 @@ int platform_console_cmd(const char* l, const char* a) {
    Узел pci-host-ecam-generic: reg - окно конфигурации ECAM, bus-range - шины, ranges - окна адресов для BAR
    (3 ячейки адреса шины: тип пространства в старшей - 1 порты, 2 память 32 бита, 3 память 64 бита). Прошивки нет,
    поэтому адреса BAR назначает ядро. Драйверы (virtio, NVMe, AHCI, xHCI) - те же, что на x86-64. */
-static void arm_pci_init(const void* fdt) {
+typedef struct { int node; uint8_t first_bus, last_bus; } arm_pci_host_t;
+
+static void arm_pci_init(const void* fdt, arm_pci_host_t* host) {
+    *host = (arm_pci_host_t){ .node = -1 };
     int n = fdt_find_compatible(fdt, -1, "pci-host-ecam-generic");
     if (n < 0 || !fdt_node_enabled(fdt, n)) {
         kprintf("[KIRA PCI] no enabled PCI Express host bridge in the device tree\n");
@@ -1122,6 +1125,7 @@ static void arm_pci_init(const void* fdt) {
         return;
     }
     pci_use_ecam(e, first_bus, last_bus);
+    *host = (arm_pci_host_t){ .node = n, .first_bus = first_bus, .last_bus = last_bus };
 
     pci_window_t m32 = { 0, 0, 0, 0 }, m64 = { 0, 0, 0, 0 };
     uint32_t pac = 2, sc = 2, prop_len = 0;
@@ -1209,14 +1213,22 @@ enumerate_only:
 
 /* Inventory only. Keep the IOMMU policy fail-closed until domains and
    acknowledgements are wired to KDRV. No SMMU register is touched here. */
-static void arm_smmu_inventory(const void* fdt, const kbi_header_t* bootinfo, uint32_t bootinfo_size) {
-    if (!fdt || !bootinfo) return;
-    int pci = fdt_find_compatible(fdt, -1, "pci-host-ecam-generic");
-    if (pci < 0 || !fdt_prop(fdt, pci, "iommu-map", 0)) return;
+static void arm_smmu_inventory(const void* fdt, const kbi_header_t* bootinfo,
+                               uint32_t bootinfo_size, const arm_pci_host_t* host) {
+    if (!fdt || !bootinfo || host->node < 0 || !fdt_prop(fdt, host->node, "iommu-map", 0)) return;
+    const int pci = fdt_pci_single_ecam_host(fdt);
+    if (pci != host->node) {
+        kprintf("[KIRA SMMU] PCI host or segment unsupported; inventory discarded.\n");
+        return;
+    }
     unsigned routes = 0;
     int checked_provider = -1;
     for (int i = 0; i < pci_count(); i++) {
         const pci_dev_t* d = pci_get(i);
+        if (!d || d->bus < host->first_bus || d->bus > host->last_bus || d->dev >= 32 || d->fn >= 8) {
+            kprintf("[KIRA SMMU] PCI requester outside enumerated host; inventory discarded.\n");
+            return;
+        }
         uint16_t rid = (uint16_t)(((uint16_t)d->bus << 8) | ((uint16_t)d->dev << 3) | d->fn);
         int target;
         uint32_t sid;
@@ -1464,8 +1476,9 @@ void arm_main(uint64_t dtb, uint64_t entry_el) {
     for (unsigned i = 0; i < ncpu; i++) if (cpus[i].online && cpus[i].ticks > 0 && cpus[i].gic_ok) ticking++;
     kprintf("[KIRA ARM64] cores with a working timer interrupt: %u of %u (idle cores then switch their tick off)\n", (uint64_t)ticking, (uint64_t)started);
     clock_init(cnt_freq / 1000);
-    arm_pci_init(fdt);
-    arm_smmu_inventory(fdt, bootinfo, bootinfo_size);
+    arm_pci_host_t pci_host;
+    arm_pci_init(fdt, &pci_host);
+    arm_smmu_inventory(fdt, bootinfo, bootinfo_size, &pci_host);
     rng_init();              /* генератор случайных чисел: RNDR, virtio-rng, времена прерываний */
     immune_init();
     watchdog_init();
