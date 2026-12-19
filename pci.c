@@ -175,9 +175,9 @@ static void probe_bars(pci_dev_t* d) {
     pci_write16(d, 0x04, cmd);
 }
 
-static void scan_bus(uint8_t bus);
+static void scan_bus(uint8_t bus, uint8_t limit);
 
-static void scan_fn(uint8_t bus, uint8_t dev, uint8_t fn) {
+static void scan_fn(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t limit) {
     pci_dev_t t; t.bus = bus; t.dev = dev; t.fn = fn;
     uint32_t id = cr32(&t, 0);
     if ((id & 0xFFFF) == 0xFFFF) return;
@@ -190,27 +190,30 @@ static void scan_fn(uint8_t bus, uint8_t dev, uint8_t fn) {
     d->header_type = pci_read8(d, 0x0E);
     probe_bars(d);
     if ((d->header_type & 0x7F) == 1 && d->class_code == 6 && d->subclass == 4) {
-        uint8_t sec = pci_read8(d, 0x19);                          /* вторичная шина моста */
-        if (sec) scan_bus(sec);
+        uint32_t window = pci_read32(d, 0x18);
+        uint8_t pri = (uint8_t)window, sec = (uint8_t)(window >> 8), sub = (uint8_t)(window >> 16);
+        /* Disabled or out-of-window bridges still exist, but do not route downstream buses. */
+        if (pri == bus && sec > bus && sec <= sub && sub <= limit)
+            scan_bus(sec, sub);
     }
 }
 
-static void scan_bus(uint8_t bus) {
+static void scan_bus(uint8_t bus, uint8_t limit) {
     if (bus_seen[bus]) return;                                       /* защита от петель в неверно настроенных мостах */
     bus_seen[bus] = 1;
     for (uint8_t dev = 0; dev < 32; dev++) {
         pci_dev_t t; t.bus = bus; t.dev = dev; t.fn = 0;
         if ((cr32(&t, 0) & 0xFFFF) == 0xFFFF) continue;
         uint8_t multi = pci_read8(&t, 0x0E) & 0x80;
-        scan_fn(bus, dev, 0);
-        if (multi) for (uint8_t fn = 1; fn < 8; fn++) scan_fn(bus, dev, fn);
+        scan_fn(bus, dev, 0, limit);
+        if (multi) for (uint8_t fn = 1; fn < 8; fn++) scan_fn(bus, dev, fn, limit);
     }
 }
 
 int pci_init(void) {
     ndevs = 0;
     for (int i = 0; i < 256; i++) bus_seen[i] = 0;
-    scan_bus(ecam ? ecam_bus0 : 0);
+    scan_bus(ecam ? ecam_bus0 : 0, ecam ? ecam_bus1 : UINT8_MAX);
     return ndevs;
 }
 
