@@ -60,6 +60,21 @@ int main(void) {
     CHECK(high_run >= 0x1100000);
     uint64_t low_dma = pmm_alloc_contiguous_below(4, 0x1000000);
     CHECK(low_dma >= 0x110000 && low_dma + 4 * 4096 <= 0x1000000);
+    /* The next-fit hint is a search preference, not a physical boundary in RAM. */
+    const uint64_t narrow_base = 0x100000;
+    const pmm_arm_region_t narrow_ram[] = { { narrow_base, 8 * PMM_PAGE_SIZE } };
+    pmm_arm_init(narrow_ram, 1, narrow_base, narrow_base + 8 * PMM_PAGE_SIZE, map, 0, 0);
+    CHECK(pmm_alloc_page() == narrow_base);
+    CHECK(pmm_alloc_page() == narrow_base + PMM_PAGE_SIZE);
+    uint64_t third = pmm_alloc_page();
+    CHECK(third == narrow_base + 2 * PMM_PAGE_SIZE);
+    CHECK(pmm_free_page(third) == 0);
+    CHECK(pmm_get_free_memory_kb() == 24);
+    uint64_t crossing = pmm_alloc_contiguous(6);
+    CHECK(crossing == third);
+    CHECK(pmm_get_free_memory_kb() == 0);
+    if (crossing) CHECK(pmm_free_contiguous(crossing, 6) == 0);
+    CHECK(pmm_get_free_memory_kb() == 24);
     puts(fails ? "pmm_arm: FAIL" : "pmm_arm: reserved pages, range rounding, atomic free and high-first allocation PASS");
     return fails != 0;
 }

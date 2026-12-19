@@ -422,10 +422,11 @@ uint64_t pmm_alloc_contiguous(uint32_t pages) {
     uint64_t total = nwords * 32;
     uint64_t preferred = (uint64_t)search_hint * 32;
     if (preferred >= total) preferred = 0;
-    /* Two physical ranges, not a modulo walk: a contiguous run must never wrap at RAM's end. */
+    /* A fallback run can start below preferred and extend across it, but never wrap at RAM's end. */
     for (unsigned pass = 0; pass < 2 && !result; pass++) {
         uint64_t lo = pass ? 0 : preferred;
-        uint64_t hi = pass ? preferred : total;
+        uint64_t hi = total;
+        if (pass && pages - 1 < total - preferred) hi = preferred + pages - 1;
         run = 0;
         for (uint64_t p = lo; p < hi; ) {
             if ((p & 31) == 0 && used_map[p >> 5] == 0xFFFFFFFFu) { run = 0; p += 32; continue; }

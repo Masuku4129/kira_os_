@@ -89,8 +89,10 @@ uint64_t pmm_alloc_contiguous(uint32_t pages) {
     if (!pages) return 0;
     uint64_t f = spin_lock_irqsave(&lk), r = 0, run = 0;
     uint64_t preferred = hint < npages ? hint : 0;
+    /* The fallback overlaps the preferred range only as far as a run may extend into it. */
     for (unsigned pass = 0; pass < 2 && !r; pass++) {
-        uint64_t lo = pass ? 0 : preferred, hi = pass ? preferred : npages;
+        uint64_t lo = pass ? 0 : preferred, hi = npages;
+        if (pass && pages - 1 < npages - preferred) hi = preferred + pages - 1;
         run = 0;
         for (uint64_t i = lo; i < hi; i++) {
             if (used(i)) { run = 0; continue; }
