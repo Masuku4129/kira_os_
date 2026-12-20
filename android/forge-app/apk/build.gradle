@@ -52,8 +52,10 @@ def refusePackaging = tasks.register('checkForgePackagingReadiness') {
     }
 }
 tasks.configureEach {
-    if (name.startsWith('package') || name.startsWith('bundle') ||
-            name.startsWith('assemble') || name.startsWith('install')) {
+    // Gate final artifacts only. AGP's packageDebugResources and
+    // bundleDebugClassesTo* are compilation inputs, not distributable outputs.
+    if (name in ['assemble', 'bundle'] ||
+            name ==~ /(?:package|bundle|assemble|install)(?:Debug|Release)(?:AndroidTest|Bundle|UniversalApk)?/) {
         dependsOn refusePackaging
     }
 }
