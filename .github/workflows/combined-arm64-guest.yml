@@ -10,7 +10,7 @@ permissions:
 jobs:
   combine:
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 25
     env:
       FORGE_RUN: '50646717631'
       FORGE_COMMIT: e86e11881055f45e5069837169d5779d42d67cbd
@@ -40,8 +40,18 @@ jobs:
           mkdir -p combine-work/{forge,dozor}
           prefix="repos/$GITHUB_REPOSITORY/actions"
           check_run() {
-            gh api "$prefix/runs/$1" | jq -e --arg sha "$2" \
-              '.head_sha == $sha and .status == "completed" and .conclusion == "success"' >/dev/null
+            for _ in {1..30}; do
+              meta=$(gh api "$prefix/runs/$1")
+              jq -e --arg sha "$2" '.head_sha == $sha' <<< "$meta" >/dev/null
+              if jq -e '.status == "completed"' <<< "$meta" >/dev/null; then
+                jq -e '.conclusion == "success"' <<< "$meta" >/dev/null
+                return
+              fi
+              echo "Waiting for pinned upstream run $1"
+              sleep 20
+            done
+            echo "Upstream CI $1 did not complete successfully in time" >&2
+            return 1
           }
           check_run "$FORGE_RUN" "$FORGE_COMMIT"
           check_run "$DOZOR_RUN" "$DOZOR_COMMIT"
