@@ -29,6 +29,8 @@ typedef struct {
     gfx_event_t q[EVQ];
     spinlock_t q_lock;                /* очередь событий: несколько потоков одного PID могут читать одновременно */
     uint32_t qh, qt;                  /* все операции над очередью выполняются под q_lock */
+    uint32_t close_cutoff;            /* first position after the events accepted before close */
+    int close_pending;                /* retained separately from the lossy input ring */
     uint64_t last_present;            /* тик последнего кадра (темп фоновых окон) */
     volatile int hidden;              /* окно свёрнуто/невидимо (публикует поток дисплея) */
 } app_t;
@@ -48,6 +50,12 @@ static app_t* find_pid(uint32_t pid) {
 static app_t* find_win(int win) {
     for (int i = 0; i < MAX_APPS; i++) if (__atomic_load_n(&apps[i].used, __ATOMIC_ACQUIRE) == 1 && apps[i].win == win && win >= 0) return &apps[i];
     return 0;
+}
+
+static void reset_events_locked(app_t* a) {
+    a->qh = a->qt = 0;
+    a->close_cutoff = 0;
+    a->close_pending = 0;
 }
 
 static void push(app_t* a, uint32_t type, uint32_t x, uint32_t y, uint32_t z) {
@@ -92,7 +100,7 @@ int64_t gfx_sys_create(uint32_t pid, const char* title, uint32_t w, uint32_t h) 
     a->pid = pid; a->win = -1; a->w = w; a->h = h; a->pages = pages; a->phys = phys;
     unsigned k = 0; while (title[k] && k < sizeof(a->title) - 1) { a->title[k] = title[k]; k++; } a->title[k] = 0;
     uint64_t qf = spin_lock_irqsave(&a->q_lock);
-    a->qh = a->qt = 0;
+    reset_events_locked(a);
     spin_unlock_irqrestore(&a->q_lock, qf);
     a->seq = 0; a->dirty = 0; a->need_destroy = 0; a->need_create = 1;
     __atomic_store_n(&a->used, 1, __ATOMIC_RELEASE);
@@ -137,14 +145,17 @@ int64_t gfx_sys_event(uint32_t pid, uint64_t user_ptr) {
         return -1;
     }
     uint32_t t = a->qt;
-    if (t != a->qh) {
-        gfx_event_t e = a->q[t % EVQ];
-        /* Copy before advancing while serialized: a failed user copy leaves the event at the head. */
+    /* The tail cannot pass a pending cutoff: equality also works across uint32_t wrap. */
+    const int close = a->close_pending && t == a->close_cutoff;
+    if (close || t != a->qh) {
+        gfx_event_t e = close ? (gfx_event_t){ GEV_CLOSE, 0, 0, 0 } : a->q[t % EVQ];
+        /* A failed user copy consumes neither a ring entry nor the retained close. */
         if (copy_to_user(user_ptr, &e, sizeof e) != 0) {
             spin_unlock_irqrestore(&a->q_lock, f);
             return -1;
         }
-        a->qt = t + 1;
+        if (close) a->close_pending = 0;
+        else a->qt = t + 1;
         spin_unlock_irqrestore(&a->q_lock, f);
         return 1;
     }
@@ -172,8 +183,17 @@ void gfx_on_input(int win, int type, int x, int y, unsigned buttons) {
 }
 
 void gfx_on_close(int win) {
+    /* Only the display thread assigns/retires WM windows and calls this from chrome. */
     app_t* a = find_win(win);
-    if (a) push(a, GEV_CLOSE, 0, 0, 0);
+    if (!a) return;
+    uint32_t pid = a->pid;
+    uint64_t f = spin_lock_irqsave(&a->q_lock);
+    if (__atomic_load_n(&a->used, __ATOMIC_ACQUIRE) == 1 && a->win == win && a->pid == pid &&
+        !a->close_pending) {
+        a->close_cutoff = a->qh;
+        a->close_pending = 1;
+    }
+    spin_unlock_irqrestore(&a->q_lock, f);
 }
 
 void gfx_server_run(void) {
@@ -182,7 +202,10 @@ void gfx_server_run(void) {
         if (__atomic_load_n(&a->used, __ATOMIC_ACQUIRE) != 1) continue;
         if (a->need_destroy) {
             uint64_t qf = spin_lock_irqsave(&a->q_lock);
-            if (__atomic_load_n(&a->used, __ATOMIC_ACQUIRE) == 1) __atomic_store_n(&a->used, 2, __ATOMIC_RELEASE);
+            if (__atomic_load_n(&a->used, __ATOMIC_ACQUIRE) == 1) {
+                __atomic_store_n(&a->used, 2, __ATOMIC_RELEASE);
+                reset_events_locked(a);
+            }
             spin_unlock_irqrestore(&a->q_lock, qf);
             if (a->win >= 0) wm_destroy(a->win);
             pmm_free_contiguous(a->phys, a->pages * 2);    /* страницы помечены SHARED: процесс их не освобождал */
