@@ -1,8 +1,9 @@
-name: Combined KIRA ARM64 guest
+name: KIRA OS ARM64 release image
 on:
   pull_request:
     paths:
       - ci/build_combined_guest.py
+      - ci/combined-arm64-README.md
       - .github/workflows/combined-arm64-guest.yml
 permissions:
   contents: read
@@ -10,10 +11,12 @@ permissions:
 jobs:
   combine:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 12
     env:
-      FORGE_RUN: '50646717631'
-      FORGE_COMMIT: e86e11881055f45e5069837169d5779d42d67cbd
+      FORGE_RUN: '50649168243'
+      FORGE_HEAD: 73a64d91038b0081c2db17ecc791acdd3c897fb9
+      FORGE_ARTIFACT: '17375089130'
+      FORGE_ZIP_SHA: 33d87eb93e03f657659f9560a54bc4285a3b32b4d534507a5882f141fcc09ee7
       DOZOR_RUN: '50646459658'
       DOZOR_COMMIT: f3bd4e0aa66a19378c16629722448c445feef24e
       DOZOR_ZIP_SHA: 45d10cb65c29ec47d078095f40f49817bd4560b6b5f790977c0e4f8b051f6364
@@ -40,26 +43,18 @@ jobs:
           mkdir -p combine-work/{forge,dozor}
           prefix="repos/$GITHUB_REPOSITORY/actions"
           check_run() {
-            for _ in {1..30}; do
-              meta=$(gh api "$prefix/runs/$1")
-              jq -e --arg sha "$2" '.head_sha == $sha' <<< "$meta" >/dev/null
-              if jq -e '.status == "completed"' <<< "$meta" >/dev/null; then
-                jq -e '.conclusion == "success"' <<< "$meta" >/dev/null
-                return
-              fi
-              echo "Waiting for pinned upstream run $1"
-              sleep 20
-            done
-            echo "Upstream CI $1 did not complete successfully in time" >&2
-            return 1
+            gh api "$prefix/runs/$1" | jq -e --arg sha "$2" \
+              '.head_sha == $sha and .status == "completed" and .conclusion == "success"' >/dev/null
           }
-          check_run "$FORGE_RUN" "$FORGE_COMMIT"
+          check_run "$FORGE_RUN" "$FORGE_HEAD"
           check_run "$DOZOR_RUN" "$DOZOR_COMMIT"
-          gh api "$prefix/runs/$FORGE_RUN/artifacts?per_page=100" | jq -e --arg sha "$FORGE_COMMIT" \
+          gh api "$prefix/runs/$FORGE_RUN/artifacts?per_page=100" | jq -e --arg sha "$FORGE_HEAD" \
             '[.artifacts[] | select(.name == "kira-arm64-image" and .expired == false and .workflow_run.head_sha == $sha)] | if length == 1 then .[0] else error("unambiguous Forge artifact required") end' \
             > combine-work/forge-meta.json
           forge_id=$(jq -er '.id | select(type=="number" and .>0)' combine-work/forge-meta.json)
           forge_sha=$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$")) | ltrimstr("sha256:")' combine-work/forge-meta.json)
+          test "$forge_id" = "$FORGE_ARTIFACT"
+          test "$forge_sha" = "$FORGE_ZIP_SHA"
           gh api "$prefix/artifacts/$forge_id/zip" > combine-work/forge.zip
           gh api "$prefix/artifacts/17374048249/zip" > combine-work/dozor.zip
           printf '%s  %s\n%s  %s\n' "$forge_sha" combine-work/forge.zip "$DOZOR_ZIP_SHA" combine-work/dozor.zip | sha256sum -c
@@ -105,6 +100,13 @@ jobs:
             --dozor-sha256 "$dozor_sha" --kfstool "$PWD/combine-work/kfstool" --out combine-work/evidence
           python3 ci/build_manifest.py verify --profile arm64-qemu --commit "$commit" --root combine-work/staged
           cp -- "$provenance" combine-work/staged/guest-provenance.json
+          cp -- ci/combined-arm64-README.md combine-work/staged/README.md
+          (
+            cd combine-work/staged
+            sha256sum -- kira-arm64.img kira-arm64.disk arm64-qemu-manifest.json \
+              guest-provenance.json README.md > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -114,6 +116,6 @@ jobs:
             combine-work/evidence/result.json
       - uses: actions/upload-artifact@v4
         with:
-          name: combined-arm64-guest
+          name: KIRA-OS-arm64-dozor-forge
           if-no-files-found: error
           path: combine-work/staged/

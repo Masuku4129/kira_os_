@@ -13,8 +13,11 @@ import tempfile
 
 import build_manifest
 
-FORGE_COMMIT = "e86e11881055f45e5069837169d5779d42d67cbd"
-FORGE_RUN = 50646717631
+FORGE_COMMIT = "14ab6f617663d810cd6540194f8a55be02adb00a"
+FORGE_HEAD = "73a64d91038b0081c2db17ecc791acdd3c897fb9"
+FORGE_RUN = 50649168243
+FORGE_ARTIFACT = 17375089130
+FORGE_ZIP_SHA = "33d87eb93e03f657659f9560a54bc4285a3b32b4d534507a5882f141fcc09ee7"
 DOZOR_COMMIT = "f3bd4e0aa66a19378c16629722448c445feef24e"
 DOZOR_RUN = 50646459658
 DOZOR_ARTIFACT = 17374048249
@@ -89,7 +92,8 @@ def run(args):
         manifest(stage, "create", args.commit)
         manifest(stage, "verify", args.commit)
         meta = {"schema": 1, "combined_commit": args.commit, "arch": "arm64",
-                "forge_seed": {"source_commit": FORGE_COMMIT, "run_id": FORGE_RUN,
+                "forge_seed": {"source_commit": FORGE_COMMIT, "pull_request_head": FORGE_HEAD,
+                               "run_id": FORGE_RUN,
                                "artifact_id": args.forge_artifact, "zip_sha256": args.forge_zip_sha256},
                 "dozor_input": {"source_commit": DOZOR_COMMIT, "run_id": DOZOR_RUN,
                                 "artifact_id": DOZOR_ARTIFACT},
@@ -110,8 +114,8 @@ def main():
     parser.add_argument("--forge-artifact", required=True, type=int)
     parser.add_argument("--forge-zip-sha256", required=True)
     args = parser.parse_args()
-    if (not re.fullmatch(r"[a-f0-9]{40}", args.commit) or args.forge_artifact < 1
-            or not re.fullmatch(r"[a-f0-9]{64}", args.forge_zip_sha256)):
+    if (not re.fullmatch(r"[a-f0-9]{40}", args.commit) or args.forge_artifact != FORGE_ARTIFACT
+            or args.forge_zip_sha256 != FORGE_ZIP_SHA):
         parser.error("require exact commit and Forge artifact identity")
     try:
         run(args)
