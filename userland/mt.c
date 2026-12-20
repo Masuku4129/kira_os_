@@ -30,7 +30,34 @@ static void worker(u64 i) {
 static void spinner(u64 i) { (void)i; for (;;) { } }                       /* не делает системных вызовов */
 static void sleeper(u64 i) { (void)i; for (;;) k_futex_wait(&never, 0, K_FOREVER); }
 
+/* Opt-in native ABI check. The default stress and process-wide exit stay unchanged. */
+static volatile u32 peer_value;
+
+static void peer_worker(u64 input) {
+    k_puts("native-peer: worker ready\n");
+    k_sleep(200);
+    __atomic_store_n(&peer_value, (u32)input + 2, __ATOMIC_RELEASE);
+    k_puts("native-peer: worker exits 11\n");
+    k_thread_exit(11);
+}
+
+static void peer_exit_check(void) {
+    u8* stack = (u8*)k_heap_grow(4);
+    if (!stack || k_thread_create(peer_worker, stack, 16384, 40) <= 0) k_thread_exit(1);
+    k_sleep(800);
+    if (__atomic_load_n(&peer_value, __ATOMIC_ACQUIRE) != 42) k_thread_exit(2);
+    k_puts("native-peer: main reads 42 and exits 7\n");
+    k_thread_exit(7);
+}
+
 int umain(void) {
+    const char mode[] = "peer-exit";
+    char args[sizeof mode];
+    if (k_args(args, sizeof args) == (i64)(sizeof mode - 1)) {
+        u32 i = 0;
+        while (i < sizeof mode && args[i] == mode[i]) i++;
+        if (i == sizeof mode) peer_exit_check();
+    }
     say("mt: "); say_u(NT); say(" threads x "); say_u(ROUNDS); say(" locked increments\n");
     u8* stacks = (u8*)k_heap_grow(NT * 4 + 8);
     if (!stacks) { say("mt: FAIL no memory\n"); return 1; }
