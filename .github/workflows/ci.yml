@@ -206,6 +206,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          name: wasi-seek-host
+          path: wasi-seek-ci-out/host/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
           name: kira-gui-preview
           path: /tmp/kira_gfx/**/*.ppm
           if-no-files-found: warn
@@ -497,6 +502,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          name: wasi-seek-arm64
+          path: wasi-seek-ci-out/arm64/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
           name: boot-profile-arm64
           path: bootprofile-ci-out/arm64/
       - uses: actions/upload-artifact@v4
@@ -642,6 +652,11 @@ jobs:
         with:
           name: wasi-monotonic-x86
           path: wasi-monotonic-ci-out/x86/
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.shard == 10
+        with:
+          name: wasi-seek-x86
+          path: wasi-seek-ci-out/x86/
       - uses: actions/upload-artifact@v4
         if: always() && matrix.shard == 10
         with:
