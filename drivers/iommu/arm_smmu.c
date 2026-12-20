@@ -341,6 +341,7 @@ int kira_smmu_v3_prepare(struct kira_smmu *smmu, uint64_t physical_base,
     if (platform->write_barrier)
         platform->write_barrier(platform->context);
 
+    smmu->owner_platform = platform;
     return KIRA_SMMU_OK;
 }
 
@@ -419,6 +420,7 @@ static int smmu_usable_queue(const struct kira_smmu *smmu,
 {
     return smmu && smmu->enabled && smmu->registers && smmu->cmdq &&
         smmu->queue_entries == SMMU_QUEUE_ENTRIES && platform &&
+        smmu->owner_platform == platform &&
         platform->read_barrier && platform->write_barrier;
 }
 
@@ -470,7 +472,7 @@ int kira_smmu_v3_enable(struct kira_smmu *smmu,
     uint32_t control;
     int rc;
 
-    if (!smmu || !platform || !smmu->registers ||
+    if (!smmu || !platform || smmu->owner_platform != platform || !smmu->registers ||
         !smmu->cmdq || !smmu->evtq || smmu->queue_entries != SMMU_QUEUE_ENTRIES ||
         !platform->read_barrier || !platform->write_barrier)
         return KIRA_SMMU_INVALID;
@@ -537,7 +539,7 @@ int kira_smmu_v3_disable(struct kira_smmu *smmu,
 {
     int rc;
 
-    if (!smmu || !platform || !smmu->registers)
+    if (!smmu || !platform || smmu->owner_platform != platform || !smmu->registers)
         return KIRA_SMMU_INVALID;
 
     smmu_write32(smmu->registers, SMMU_CR0, 0);
