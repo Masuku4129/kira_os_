@@ -399,6 +399,16 @@ int fdt_pci_smmuv3_route(const void* fdt, int pci, uint16_t rid, int* provider, 
     if (fdt_smmuv3_registers(fdt, target, &mmio_base, &mmio_size) ||
         fdt_prop_u32(fdt, target, "#iommu-cells", &cells) != 0 || cells != 1) return -1;
 
+    /* Both ranges must be on the CPU's physical bus. Validate the full
+       declared ECAM aperture (reg[0], also used by PCI init), not bus count.
+       fdt_reg already rejects wrapped ends; equality is valid adjacency.
+       This is inventory only, not a guard for earlier PCI enumeration. */
+    uint64_t ecam_base, ecam_size;
+    if (fdt_parent(fdt, pci) != fdt_root(fdt) ||
+        fdt_reg(fdt, pci, 0, &ecam_base, &ecam_size) || !ecam_size ||
+        (mmio_base < ecam_base + ecam_size && ecam_base < mmio_base + mmio_size))
+        return -1;
+
     int found = 0;
     uint32_t result = 0;
     for (uint32_t off = 0; off < len; off += 16) {
