@@ -116,39 +116,43 @@ static void exit_test_current(void) {
     CHECK(reason == 2);
 }
 
-static void test_reserved_proc(void) {
+static void test_prepared_proc(void) {
     const uint32_t pid = 4050;
-    thread_t* boot = (thread_t*)sched_current();
+    const thread_t* boot = sched_current();
     const unsigned baseline = sched_runnable();
     const int before_fails = fails;
     const unsigned before_allocs = stack_allocs, before_frees = stack_frees;
-    void* owner = boot;  // inert owner token; the host never enters a user address space
+    void* owner = (void*)boot;  // inert owner token; the host never enters a user address space
+    sched_first_stack_t prepared = {0};
     watch_stacks = 1;
 
-    CHECK(!sched_reserve_first("invalid", NULL, 0x1000, owner, pid).ticket);
-    CHECK(stack_allocs == before_allocs && stack_frees == before_frees);
     fail_stack_alloc = 1;
-    CHECK(!sched_reserve_first("no-stack", dummy, 0x1000, owner, pid).ticket);
-    CHECK(!fail_stack_alloc && stack_allocs == before_allocs && stack_frees == before_frees);
-
-    sched_reservation_t held = sched_reserve_first("reserved", dummy, 0x1000, owner, pid);
-    CHECK(held.ticket != 0);
-    if (!held.ticket) { watch_stacks = 0; return; }
+    CHECK(!sched_prepare_first_stack(&prepared));
+    CHECK(!prepared.stack && !fail_stack_alloc && stack_allocs == before_allocs && stack_frees == before_frees);
+    CHECK(sched_prepare_first_stack(&prepared));
+    if (!prepared.stack) { watch_stacks = 0; return; }
+    void* stack = prepared.stack;
+    CHECK(!sched_prepare_first_stack(&prepared));
+    sched_first_result_t refused = sched_commit_first(&prepared, "invalid", NULL, 0x1000, owner, pid);
+    CHECK(!refused.admitted && refused.remote_cpu == UINT32_MAX && prepared.stack == stack);
     CHECK(visible_pid(pid, NULL) == 0 && sched_runnable() == baseline);
     CHECK(sched_set_proc_weight(pid, 8) == 0 && sched_set_proc_limit(pid, 25) == 0);
     sched_wake_proc(owner);
     CHECK(sched_reap() == 0 && stack_allocs == before_allocs + 1 && stack_frees == before_frees);
 
-    thread_t* peer = sched_create("reserve-peer", dummy, 0, PRIO_NORMAL);
-    CHECK(peer && peer != boot + held.slot);
-    if (!peer) { CHECK(sched_abort_reserved(held)); watch_stacks = 0; return; }
+    thread_t* peer = sched_create("prepare-peer", dummy, 0, PRIO_NORMAL);
+    CHECK(peer);
+    if (!peer) { CHECK(sched_discard_first_stack(&prepared)); watch_stacks = 0; return; }
     sched_sleep_ticks(2);
     CHECK(sched_current() == peer && visible_pid(pid, NULL) == 0);
     tick();
     tick();
     CHECK(sched_current() == boot);
-    CHECK(sched_admit_reserved(held));
-    CHECK(!sched_admit_reserved(held) && !sched_abort_reserved(held));
+    sched_first_result_t admitted = sched_commit_first(&prepared, "committed", dummy, 0x1000, owner, pid);
+    CHECK(admitted.admitted && admitted.remote_cpu == UINT32_MAX && !prepared.stack);
+    sched_notify_first(admitted);
+    CHECK(!sched_commit_first(&prepared, "repeated", dummy, 0x1000, owner, pid).admitted);
+    CHECK(!sched_discard_first_stack(&prepared));
     uint32_t tid = 0;
     CHECK(visible_pid(pid, &tid) == 1 && tid && sched_thread_alive(tid));
     CHECK(sched_runnable() == baseline + 2 && stack_allocs == before_allocs + 2);
@@ -165,16 +169,15 @@ static void test_reserved_proc(void) {
     CHECK(sched_reap() == 2 && visible_pid(pid, NULL) == 0 && sched_runnable() == baseline);
     CHECK(stack_frees == before_frees + 2);
 
-    sched_reservation_t again = sched_reserve_first("abort", dummy, 0x1000, owner, pid);
-    CHECK(again.ticket && again.slot == held.slot && again.ticket != held.ticket);
-    CHECK(!sched_abort_reserved(held) && !sched_admit_reserved(held));
-    CHECK(sched_abort_reserved(again));
-    CHECK(!sched_abort_reserved(again) && !sched_admit_reserved(again));
+    CHECK(sched_prepare_first_stack(&prepared));
+    CHECK(sched_discard_first_stack(&prepared));
+    CHECK(!sched_discard_first_stack(&prepared));
+    CHECK(!sched_commit_first(&prepared, "discarded", dummy, 0x1000, owner, pid).admitted);
     CHECK(visible_pid(pid, NULL) == 0 && sched_runnable() == baseline);
     CHECK(stack_allocs == before_allocs + 3 && stack_frees == before_frees + 3);
     watch_stacks = 0;
     if (fails == before_fails)
-        puts("scheduler reservation: invisible reserve, ordinary peer, one admit, exact reclaim and abort PASS");
+        puts("scheduler first commit: private stack, ordinary peer, refusal ownership and exact reclaim PASS");
 }
 
 int main(void) {
@@ -184,7 +187,7 @@ int main(void) {
     CHECK(!strcmp(sched_current()->name, "core") && sched_current()->state == THREAD_RUNNING);
     thread_info_t info[256];
     CHECK(sched_snapshot(info, sched_thread_capacity()) == 2);   // core + idle
-    test_reserved_proc();
+    test_prepared_proc();
 
     /* The timed-wait path shares the heap with ordinary sleep. Explicit wake
        must remove an indefinite entry; a later finite wait may expire normally. */
@@ -362,25 +365,27 @@ int main(void) {
     {
         const unsigned allocs = stack_allocs, frees = stack_frees, ready = sched_runnable();
         watch_stacks = 1;
-        CHECK(!sched_reserve_first("full", dummy, 0x1000, (void*)1, 4051).ticket);
+        sched_first_stack_t prepared = {0};
+        CHECK(sched_prepare_first_stack(&prepared));
+        void* stack = prepared.stack;
+        sched_first_result_t refused = sched_commit_first(&prepared, "full", dummy, 0x1000, (void*)1, 4051);
+        CHECK(!refused.admitted && refused.remote_cpu == UINT32_MAX && prepared.stack == stack);
+        CHECK(stack_allocs == allocs + 1 && stack_frees == frees && sched_runnable() == ready);
+        CHECK(sched_discard_first_stack(&prepared) && !sched_discard_first_stack(&prepared));
         watch_stacks = 0;
-        CHECK(stack_allocs == allocs + 1 && stack_frees == frees + 1 && sched_runnable() == ready);
+        CHECK(stack_frees == frees + 1 && sched_runnable() == ready);
     }
     for (int i = 0; i < created; i++) { spare[i]->state = THREAD_UNUSED; free(spare[i]->stack_base); spare[i]->stack_base = 0; }
 
     // ---- 7b. несколько ядер: маска ядер, свой текущий и холостой поток у каждого, поток не живёт на двух ядрах ----
     {
         extern unsigned host_cpu;
-        sched_reservation_t claimed = sched_reserve_first("attach-peer", dummy, 0x1000, (void*)1, 4052);
-        CHECK(claimed.ticket);
         percpu_alloc(0); percpu_alloc(1);                          // таблица ядер: 0 (загрузочное) и 1
         host_cpu = 1;
         CHECK(sched_attach_cpu() == 0);
         thread_t* idle1 = (thread_t*)sched_current();
-        CHECK(idle1 != core + claimed.slot);
         CHECK(idle1 && idle1->prio == PRIO_IDLE && cm_is64(&idle1->affinity, 2) && idle1->on_cpu == 1);
         host_cpu = 0;
-        CHECK(sched_abort_reserved(claimed));
         check_snapshot_cycles(idle1, 1, 1);    // удалённое ядро исполняет свой idle
         CHECK(sched_current() != idle1);                          // у ядра 0 свой текущий поток
 
@@ -582,8 +587,29 @@ int main(void) {
     // ---- 10. подключение ядер 2 и 3 для следующих проверок ----
     {
         extern unsigned host_cpu;
+        const uint32_t remote_pid = 4052;
+        sched_first_stack_t prepared = {0};
+        const unsigned allocs = stack_allocs, frees = stack_frees;
+        watch_stacks = 1;
+        CHECK(sched_prepare_first_stack(&prepared));
         for (unsigned c = 2; c <= 3; c++) { percpu_alloc(c); host_cpu = c; CHECK(sched_attach_cpu() == 0); }
         host_cpu = 0;
+        thread_t* local = sched_create_on("first-local-peer", dummy, 0, PRIO_CRITICAL, cm_one(0));
+        CHECK(local);
+        for (int i = 0; local && i < 32 && sched_current() != local; i++) tick();
+        CHECK(local && sched_current() == local && visible_pid(remote_pid, NULL) == 0);
+        sched_first_result_t remote = sched_commit_first(&prepared, "first-remote", dummy, 0x1000, (void*)1, remote_pid);
+        CHECK(remote.admitted && remote.remote_cpu == 2 && !prepared.stack);
+        sched_notify_first(remote);       // host checks the CPU result; hardware IPI is a platform action
+        host_cpu = 2;
+        for (int i = 0; i < 4 && sched_current()->pid != remote_pid; i++) tick();
+        CHECK(sched_current()->pid == remote_pid);
+        if (sched_current()->pid == remote_pid) exit_test_current();
+        host_cpu = 0;
+        CHECK(local && sched_current() == local);
+        if (local && sched_current() == local) exit_test_current();
+        CHECK(sched_reap() >= 2 && stack_allocs == allocs + 2 && stack_frees == frees + 2);
+        watch_stacks = 0;
     }
 
     thread_t* configured = sched_create_proc_ex("configured", dummy, 0, PRIO_NORMAL, 0, (void*)1, 123, 6, 37);

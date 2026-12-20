@@ -25,9 +25,6 @@ _Static_assert(_Alignof(thread_t) >= 16, "thread_t array must be 16-byte aligned
 static thread_t* threads;
 static unsigned thread_cap;
 static unsigned thread_hi;
-/* A claim owns a scheduler slot while all observers still see THREAD_UNUSED. */
-static uint64_t* reservation_tickets;
-static uint64_t next_reservation = 1;   /* under sched_lock; zero latches exhaustion */
 /* Текущий и холостой потоки лежат в данных процессора: каждое ядро видит своих. */
 /* Замок очереди готовности и таблицы потоков. Удерживается на время выбора и переключения: его отпускает уже
    новый поток (finish_switch), поэтому прежний поток не может стать готовым и попасть на другое ядро, пока
@@ -84,7 +81,7 @@ static void sleep_remove_locked(thread_t* t);
 // Свободный слот таблицы (вызывать под sched_lock); занятый слот расширяет границу обходов.
 static thread_t* take_slot(void) {
     for (unsigned i = 0; i < thread_cap; i++) {
-        if (threads[i].state == THREAD_UNUSED && !reservation_tickets[i]) {
+        if (threads[i].state == THREAD_UNUSED) {
             if (i + 1 > thread_hi) thread_hi = i + 1;
             sleep_remove_locked(&threads[i]);
             rq_remove(&threads[i]);         /* свободный слот в очереди не стоит; страховка от чужой правки состояния */
@@ -385,9 +382,8 @@ static void sleep_insert_locked(thread_t* t) {
     sleep_publish_next();
 }
 
-/* Поток стал готовым (проснулся, создан, получил событие): в очередь подходящего ядра; ядру, где он должен идти
-   сразу, - пора выбрать заново (своему - флаг, чужому - межъядерное прерывание). Под sched_lock. */
-static void make_ready_locked(thread_t* t) {
+/* Publish readiness under sched_lock and return any remote IPI target. */
+static unsigned queue_ready_locked(thread_t* t) {
     if (t->state == THREAD_SLEEPING) sleep_remove_locked(t);
     t->state = THREAD_READY;
     t->ready_since = timer_get_ticks();
@@ -396,9 +392,15 @@ static void make_ready_locked(thread_t* t) {
     rq_push(c, t, t->weight > SCHED_WEIGHT_NORMAL);       /* тяжёлый (фокус, голодающий) - в голову очереди */
     percpu_t* me = this_cpu();
     percpu_t* pc = &percpu_table[c];
-    if (!pc->sched_on || !sched_ready) return;
+    if (!pc->sched_on || !sched_ready) return UINT32_MAX;
     if (pc == me) { if (me->current == me->idle || outranks(t, me->current)) me->need_resched = 1; }
-    else if (pc->current == pc->idle || outranks(t, pc->current)) RESCHED_CPU(c);
+    else if (pc->current == pc->idle || outranks(t, pc->current)) return c;
+    return UINT32_MAX;
+}
+
+static void make_ready_locked(thread_t* t) {
+    unsigned c = queue_ready_locked(t);
+    if (c != UINT32_MAX) RESCHED_CPU(c);
 }
 
 // Завершает переключение уже на стеке нового потока: прежний поток теперь можно запускать где угодно,
@@ -581,81 +583,52 @@ static thread_t* create_thread(const char* name, void (*entry)(void*), void* arg
     return t;
 }
 
-sched_reservation_t sched_reserve_first(const char* name, void (*entry)(void*), uint64_t root,
-                                        void* proc, uint32_t pid) {
-    sched_reservation_t held = {0};
-    if (!name || !entry || !root || !proc || !pid) return held;
-    uint8_t* stack = kstack_new();
-    if (!stack) return held;
+int sched_prepare_first_stack(sched_first_stack_t* prepared) {
+    if (!prepared || prepared->stack) return 0;
+    prepared->stack = kstack_new();
+    return prepared->stack != 0;
+}
+
+int sched_discard_first_stack(sched_first_stack_t* prepared) {
+    if (!prepared || !prepared->stack) return 0;
+    uint8_t* stack = prepared->stack;
+    prepared->stack = 0;
+    kstack_del(stack);
+    return 1;
+}
+
+sched_first_result_t sched_commit_first(sched_first_stack_t* prepared, const char* name, void (*entry)(void*),
+                                        uint64_t root, void* proc, uint32_t pid) {
+    sched_first_result_t result = { .remote_cpu = UINT32_MAX };
+    if (!prepared || !prepared->stack || !name || !entry || !root || !proc || !pid) return result;
 
     uint64_t f = irq_save();
     sl_lock();
-    thread_t* t = next_reservation ? take_slot() : 0;
+    thread_t* t = take_slot();
     if (t) {
-        held.slot = (unsigned)(t - threads);
-        held.ticket = next_reservation++;
-        reservation_tickets[held.slot] = held.ticket;
-        t->id = 0;                       /* assign public ID only on admission */
-        init_thread_locked(t, stack, name, entry, proc, PRIO_NORMAL, root, proc, pid,
+        init_thread_locked(t, prepared->stack, name, entry, proc, PRIO_NORMAL, root, proc, pid,
                            SCHED_WEIGHT_NORMAL, 0, SCHED_AFFINITY_ALL, 0);
-    }
-    spin_unlock_raw(&sched_lock);
-    irq_restore(f);
-    if (!t) kstack_del(stack);
-    return held;
-}
-
-static thread_t* reserved_thread_locked(sched_reservation_t held) {
-    if (!held.ticket || held.slot >= thread_cap ||
-        reservation_tickets[held.slot] != held.ticket ||
-        threads[held.slot].state != THREAD_UNUSED) return 0;
-    return &threads[held.slot];
-}
-
-int sched_admit_reserved(sched_reservation_t held) {
-    uint64_t f = irq_save();
-    sl_lock();
-    thread_t* t = reserved_thread_locked(held);
-    const int admitted = t != 0;
-    if (admitted) {
-        reservation_tickets[held.slot] = 0;
         t->id = next_id++;
-        t->last_cpu = this_cpu()->cpu_id;
-        make_ready_locked(t);
+        prepared->stack = 0;
+        result.remote_cpu = queue_ready_locked(t);
+        result.admitted = 1;
     }
     spin_unlock_raw(&sched_lock);
     irq_restore(f);
-    return admitted;
+    return result;
 }
 
-int sched_abort_reserved(sched_reservation_t held) {
-    uint8_t* stack = 0;
-    uint64_t f = irq_save();
-    sl_lock();
-    thread_t* t = reserved_thread_locked(held);
-    const int aborted = t != 0;
-    if (aborted) {
-        stack = t->stack_base;
-        __builtin_memset(t, 0, sizeof *t);
-        t->rq_cpu = -1;
-        t->sleep_index = SLEEP_INDEX_NONE;
-        reservation_tickets[held.slot] = 0;
-    }
-    spin_unlock_raw(&sched_lock);
-    irq_restore(f);
-    if (aborted) kstack_del(stack);
-    return aborted;
+void sched_notify_first(sched_first_result_t result) {
+    if (result.admitted && result.remote_cpu != UINT32_MAX) RESCHED_CPU(result.remote_cpu);
 }
 
 void sched_init(unsigned cpus, uint64_t ram_kb) {
     thread_cap = scale_threads(cpus, ram_kb);
-    size_t bytes = (size_t)thread_cap * (sizeof(thread_t) + sizeof(uint64_t)) + _Alignof(thread_t);
+    size_t bytes = (size_t)thread_cap * sizeof(thread_t) + _Alignof(thread_t);
     uint8_t* raw = (uint8_t*)kmalloc(bytes);
     if (!raw) kernel_panic("Cannot allocate the thread table");
     threads = (thread_t*)(((uintptr_t)raw + _Alignof(thread_t) - 1) & ~(uintptr_t)(_Alignof(thread_t) - 1));
-    reservation_tickets = (uint64_t*)(threads + thread_cap);
     __builtin_memset(threads, 0, (size_t)thread_cap * sizeof(thread_t));
-    __builtin_memset(reservation_tickets, 0, (size_t)thread_cap * sizeof(*reservation_tickets));
     sleep_heap = (thread_t**)kmalloc((size_t)thread_cap * sizeof(thread_t*));
     if (!sleep_heap) kernel_panic("Cannot allocate the scheduler sleep heap");
     sleep_count = 0;
