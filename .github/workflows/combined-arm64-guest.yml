@@ -1,0 +1,112 @@
+name: Combined KIRA ARM64 guest
+on:
+  pull_request:
+    paths:
+      - ci/build_combined_guest.py
+      - .github/workflows/combined-arm64-guest.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  combine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      FORGE_RUN: '50646717631'
+      FORGE_COMMIT: e86e11881055f45e5069837169d5779d42d67cbd
+      DOZOR_RUN: '50646459658'
+      DOZOR_COMMIT: f3bd4e0aa66a19378c16629722448c445feef24e
+      DOZOR_ZIP_SHA: 45d10cb65c29ec47d078095f40f49817bd4560b6b5f790977c0e4f8b051f6364
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 60b93780de55df129870be4e74f475269ee8c474
+          path: combined-check
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 771430884eb0f4ddfa3a86d4676fc21d31e35012
+          path: staging-check
+          persist-credentials: false
+      - name: Fetch and authenticate completed upstream CI outputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p combine-work/{forge,dozor}
+          prefix="repos/$GITHUB_REPOSITORY/actions"
+          check_run() {
+            gh api "$prefix/runs/$1" | jq -e --arg sha "$2" \
+              '.head_sha == $sha and .status == "completed" and .conclusion == "success"' >/dev/null
+          }
+          check_run "$FORGE_RUN" "$FORGE_COMMIT"
+          check_run "$DOZOR_RUN" "$DOZOR_COMMIT"
+          gh api "$prefix/runs/$FORGE_RUN/artifacts?per_page=100" | jq -e --arg sha "$FORGE_COMMIT" \
+            '[.artifacts[] | select(.name == "kira-arm64-image" and .expired == false and .workflow_run.head_sha == $sha)] | if length == 1 then .[0] else error("unambiguous Forge artifact required") end' \
+            > combine-work/forge-meta.json
+          forge_id=$(jq -er '.id | select(type=="number" and .>0)' combine-work/forge-meta.json)
+          forge_sha=$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$")) | ltrimstr("sha256:")' combine-work/forge-meta.json)
+          gh api "$prefix/artifacts/$forge_id/zip" > combine-work/forge.zip
+          gh api "$prefix/artifacts/17374048249/zip" > combine-work/dozor.zip
+          printf '%s  %s\n%s  %s\n' "$forge_sha" combine-work/forge.zip "$DOZOR_ZIP_SHA" combine-work/dozor.zip | sha256sum -c
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil
+          import zipfile
+          root = Path("combine-work")
+          known = {"forge": {"kira-arm64.img": 16 << 20, "kira-arm64.disk": 256 << 20,
+                             "arm64-qemu-manifest.json": 8192},
+                   "dozor": {"dozor.elf": 9136}}
+          for group, files in known.items():
+              with zipfile.ZipFile(root / (group + ".zip")) as z:
+                  for name, limit in files.items():
+                      matches = [entry for entry in z.infolist() if entry.filename == name]
+                      if len(matches) != 1 or not 0 < matches[0].file_size <= limit:
+                          raise SystemExit(f"invalid artifact member {name}")
+                      with z.open(matches[0]) as src, (root / group / name).open("xb") as dst:
+                          shutil.copyfileobj(src, dst)
+          PY
+      - name: Build exact combined seed, then independently stage and boot it
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-arm
+          cc -O1 -Wall -DKFS_NO_THREADS -I. -Iarch/x86_64 \
+            -o combine-work/kfstool tools/kfstool.c kfs.c store.c sha256.c
+          commit=$(git rev-parse HEAD)
+          forge_id=$(jq -er .id combine-work/forge-meta.json)
+          forge_zip_sha=$(sha256sum combine-work/forge.zip | cut -d' ' -f1)
+          python3 ci/build_combined_guest.py \
+            --forge-seed combine-work/forge --dozor combine-work/dozor/dozor.elf \
+            --kfstool combine-work/kfstool --out combine-work/payload --commit "$commit" \
+            --forge-artifact "$forge_id" --forge-zip-sha256 "$forge_zip_sha"
+          provenance=combine-work/payload/guest-provenance.json
+          forge_sha=$(jq -er '.guest_files["/bin/forge"].sha256' "$provenance")
+          dozor_sha=$(jq -er '.guest_files["/data/kcc/dozor"].sha256' "$provenance")
+          python3 staging-check/android/kira-terminal/stage-guest.py \
+            --root combine-work/payload --commit "$commit" --kfstool combine-work/kfstool \
+            --forge-sha256 "$forge_sha" --dozor-sha256 "$dozor_sha" --out combine-work/staged
+          python3 combined-check/ci/apk_guest_apps_vm.py --image combine-work/staged/kira-arm64.img \
+            --disk combine-work/staged/kira-arm64.disk --forge-sha256 "$forge_sha" \
+            --dozor-sha256 "$dozor_sha" --kfstool "$PWD/combine-work/kfstool" --out combine-work/evidence
+          python3 ci/build_manifest.py verify --profile arm64-qemu --commit "$commit" --root combine-work/staged
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: combined-arm64-guest-evidence
+          path: |
+            combine-work/evidence/*.log
+            combine-work/evidence/result.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: combined-arm64-guest
+          if-no-files-found: error
+          path: |
+            combine-work/staged/kira-arm64.img
+            combine-work/staged/kira-arm64.disk
+            combine-work/staged/arm64-qemu-manifest.json
+            combine-work/payload/guest-provenance.json
