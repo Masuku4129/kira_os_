@@ -278,6 +278,10 @@ echo "== graphics (2D, UTF-8, font, clock, klog, fbcon) =="
 $CC $FLAGS -o $T/gfx tests/gfx_test.c gfx2d.c font8x16.c clock.c klog.c fbcon.c
 $T/gfx
 
+echo "== gfx cooperative close (retained FIFO, copy retry, fresh owner) =="
+$CC $FLAGS -ffunction-sections -fdata-sections -Wl,--gc-sections -o "$T/gfx-close" tests/gfx_close_test.c
+"$T/gfx-close"
+
 echo "== console command line (Enter, backspace, history, clear, Ctrl keys) =="
 $CC $FLAGS -o $T/console tests/console_test.c console.c hwprofile.c uheap.c percpu.c net.c hda.c bootinfo.c
 $T/console
