@@ -13,7 +13,7 @@ This file separates implemented mechanisms from the capabilities still required 
 ## 1. Boot chain — BLOCKED
 Current x86_64 image uses GRUB 2 / Multiboot2. GRUB is included in the ISO and is therefore a runtime boot-chain dependency.
 
-KDRV fallback policy:
+Implemented in the v46 working branch:
 - Added a fixed-layout, versioned KIRA BootInfo v1 contract (`bootinfo.h`) with physical-address semantics, memory-map records, framebuffer, ACPI/FDT pointers, modules, command line, architecture and boot mode.
 - Added strict bounds/overflow/shape validation (`bootinfo.c`), compiled into the kernel, plus host regression tests.
 - Normalized the current Multiboot2 handoff into BootInfo before PMM setup; PMM now reserves boot modules and framebuffer ranges even when firmware reports the containing RAM as usable, and keeps those reservations when high memory is mapped. Host regression cases cover low-memory modules and a high-memory framebuffer.
@@ -66,7 +66,7 @@ Unsigned local packages remain explicitly untrusted by publisher and require the
 ## 5. DMA isolation — PARTIAL (fail-closed fallback implemented)
 The current kernel does not yet have a production-ready, hardware-validated IOMMU domain path. Intel VT-d has exercised isolated KDRV on x86-64 QEMU; ARM SMMUv3 has discovery and deny-only controller evidence, not attached KDRV domains. Neither establishes physical hardware support. A DMA-capable device without a correctly configured IOMMU domain can access physical memory outside a process's address-space boundary.
 
-Implemented in the v46 working branch:
+KDRV fallback policy:
 - KDRV refuses Ring 3 driver packages requesting CAP_DMA or CAP_IRQ unless the policy is explicitly told that this exact device has an isolated IOMMU domain.
 - On ARM64 the IOMMU policy reports no isolated device: its KDRV-facing interface remains fail-closed.
 - PCI configuration writes from Ring 3 no longer permit setting PCI_COMMAND_MASTER.
