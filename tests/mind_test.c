@@ -263,6 +263,62 @@ int main(void) {
         mind_tact_step(d, &ti, &none);
     }
 
+    /* Four cores, few live background tasks: do not confuse 5% of one core
+       with the minimum 5% aggregate tactical target. */
+    {
+        mind_t* d = &M;
+        mind_init(d, 0, 4);
+        base(1);
+        add_proc(10, "editor", 300000000ULL, 1, 0, 1);
+        add_proc(20, "plasma", 250000000ULL, 1, 0, 0);
+        mind_step(d, &S, &act);
+        limit[10] = limit[20] = 100;
+        static mind_tact_in_t ti;
+        memset(&ti, 0, sizeof ti);
+        ti.cores = 4;
+        ti.window_ms = 25;
+        ti.busy_x10 = 3900;
+        ti.fg_wait_ms = 30;
+        ti.nproc = 2;
+        ti.p[0].pid = 10; ti.p[0].threads = 1; ti.p[0].cpu_x10 = 700;
+        ti.p[1].pid = 20; ti.p[1].threads = 1; ti.p[1].cpu_x10 = 60;
+        ti.t_ms = 1025;
+        mind_tact_step(d, &ti, &act);
+        CHECK(limit[20] == 100 && !d->tact_on);
+
+        ti.p[1].cpu_x10 = 250;
+        ti.t_ms += 25;
+        mind_tact_step(d, &ti, &act);
+        CHECK(limit[10] == 100 && limit[20] == 20 && d->tact_on);
+        CHECK(d->tact_budget_x10 == 200 && journal_has("фон ужат до 5% ядер"));
+
+        ti.fg_wait_ms = 0;
+        ti.busy_x10 = 1400;
+        for (int j = 0; j < 80; j++) {
+            ti.t_ms += 25;
+            mind_tact_step(d, &ti, &act);
+        }
+        CHECK(limit[20] == 100 && !d->tact_on && journal_has("фон снова без пределов"));
+
+        /* A lower cap in an existing valid model is not silently raised. */
+        static mind_model_t saved;
+        saved = d->m;
+        saved.core_cap = 3;
+        mind_model_seal(&saved);
+        mind_init(d, &saved, 4);
+        CHECK(mind_core_cap(d) == 3);
+        base(1);
+        add_proc(10, "editor", 300000000ULL, 1, 0, 1);
+        add_proc(20, "plasma", 250000000ULL, 1, 0, 0);
+        mind_step(d, &S, &act);
+        limit[10] = limit[20] = 100;
+        ti.t_ms = 1025;
+        ti.busy_x10 = 3900;
+        ti.fg_wait_ms = 30;
+        mind_tact_step(d, &ti, &act);
+        CHECK(limit[20] == 12 && d->tact_budget_x10 == 120);
+    }
+
     /* кадрами экрана Разум не управляет: опоздания экрана при простаивающих ядрах и без ожидания процессора
        не рождают ни пределов фона, ни смены анимации (темп фоновых окон и анимацию решает компоновщик) */
     {
