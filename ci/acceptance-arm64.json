@@ -1,0 +1,184 @@
+{
+  "cases": [
+    {
+      "name": "memory-lifecycle",
+      "argv": [
+        "python3",
+        "ci/memory_vm.py",
+        "--arch",
+        "arm64",
+        "--image",
+        "kira-arm64.img",
+        "--disk",
+        "kira-arm64.disk",
+        "--out",
+        "mem-ci-out/arm64"
+      ],
+      "timeout_sec": 360
+    },
+    {
+      "name": "kvr-instances",
+      "argv": [
+        "python3",
+        "ci/kvr_instances_vm.py",
+        "--arch",
+        "arm64",
+        "--image",
+        "kira-arm64.img",
+        "--disk",
+        "kira-arm64.disk",
+        "--out",
+        "kvr-ci-out/arm64"
+      ],
+      "timeout_sec": 240
+    },
+    {
+      "name": "kvr-deadline",
+      "argv": [
+        "python3",
+        "ci/kvr_deadline_vm.py",
+        "--arch",
+        "arm64",
+        "--image",
+        "kira-arm64.img",
+        "--disk",
+        "kira-arm64.disk",
+        "--out",
+        "kvr-deadline-ci-out/arm64"
+      ],
+      "timeout_sec": 240
+    },
+    {
+      "name": "kvr-gui-close",
+      "argv": [
+        "python3",
+        "ci/kvr_gui_close_vm.py",
+        "--arch",
+        "arm64",
+        "--image",
+        "kira-arm64.img",
+        "--disk",
+        "kira-arm64.disk",
+        "--out",
+        "kvr-gui-close-ci-out/arm64"
+      ],
+      "timeout_sec": 240
+    },
+    {
+      "name": "kvr-data",
+      "argv": [
+        "python3",
+        "ci/kvr_data_vm.py",
+        "--arch",
+        "arm64",
+        "--image",
+        "kira-arm64.img",
+        "--disk",
+        "kira-arm64.disk",
+        "--out",
+        "kvr-data-ci-out/arm64"
+      ],
+      "timeout_sec": 240
+    },
+    {
+      "name": "wasm-bulk",
+      "argv": [
+        "python3",
+        "ci/wasm_bulk_vm.py",
+        "--arch",
+        "arm64",
+        "--image",
+        "kira-arm64.img",
+        "--disk",
+        "kira-arm64.disk",
+        "--out",
+        "wasm-bulk-ci-out/arm64"
+      ],
+      "timeout_sec": 240
+    },
+    {
+      "name": "wasi-empty",
+      "argv": [
+        "python3",
+        "ci/wasi_empty_check.py",
+        "guest",
+        "--arch",
+        "arm64",
+        "--image",
+        "kira-arm64.img",
+        "--disk",
+        "kira-arm64.disk",
+        "--out",
+        "wasi-empty-ci-out/arm64"
+      ],
+      "timeout_sec": 240
+    },
+    {
+      "name": "boot-profile",
+      "argv": [
+        "python3",
+        "ci/boot_profile_vm.py",
+        "--arch",
+        "arm64",
+        "--image",
+        "kira-arm64.img",
+        "--disk",
+        "kira-arm64.disk",
+        "--out",
+        "bootprofile-ci-out/arm64"
+      ],
+      "timeout_sec": 240
+    },
+    {
+      "name": "display-mode",
+      "argv": [
+        "python3",
+        "ci/virtio_gpu_vm.py",
+        "--arch",
+        "arm64",
+        "--image",
+        "kira-arm64.img",
+        "--disk",
+        "kira-arm64.disk",
+        "--out",
+        "displaymode-ci-out/arm64",
+        "--runtime-mode"
+      ],
+      "timeout_sec": 240
+    },
+    {
+      "name": "virtio-gpu",
+      "argv": [
+        "python3",
+        "ci/virtio_gpu_vm.py",
+        "--arch",
+        "arm64",
+        "--image",
+        "kira-arm64.img",
+        "--disk",
+        "kira-arm64.disk",
+        "--out",
+        "gpu-ci-out/arm64"
+      ],
+      "timeout_sec": 240
+    },
+    {
+      "name": "arm64-platform",
+      "argv": [
+        "python3",
+        "ci/arm64_vm.py",
+        "ci-out/arm64"
+      ],
+      "timeout_sec": 720
+    },
+    {
+      "name": "smmu-controller",
+      "argv": [
+        "bash",
+        "tests/arm_smmu_vm_test.sh",
+        "gpu-ci-out/smmu-queue"
+      ],
+      "timeout_sec": 100
+    }
+  ]
+}

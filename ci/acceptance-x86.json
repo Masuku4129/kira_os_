@@ -1,0 +1,166 @@
+{
+  "cases": [
+    {
+      "name": "memory-lifecycle",
+      "argv": [
+        "python3",
+        "ci/memory_vm.py",
+        "--arch",
+        "x86",
+        "--image",
+        "kira.iso",
+        "--disk",
+        "kira.disk",
+        "--out",
+        "mem-ci-out/x86"
+      ],
+      "timeout_sec": 360
+    },
+    {
+      "name": "kvr-instances",
+      "argv": [
+        "python3",
+        "ci/kvr_instances_vm.py",
+        "--arch",
+        "x86",
+        "--image",
+        "kira.iso",
+        "--disk",
+        "kira.disk",
+        "--out",
+        "kvr-ci-out/x86"
+      ],
+      "timeout_sec": 240
+    },
+    {
+      "name": "kvr-deadline",
+      "argv": [
+        "python3",
+        "ci/kvr_deadline_vm.py",
+        "--arch",
+        "x86",
+        "--image",
+        "kira.iso",
+        "--disk",
+        "kira.disk",
+        "--out",
+        "kvr-deadline-ci-out/x86"
+      ],
+      "timeout_sec": 240
+    },
+    {
+      "name": "kvr-gui-close",
+      "argv": [
+        "python3",
+        "ci/kvr_gui_close_vm.py",
+        "--arch",
+        "x86",
+        "--image",
+        "kira.iso",
+        "--disk",
+        "kira.disk",
+        "--out",
+        "kvr-gui-close-ci-out/x86"
+      ],
+      "timeout_sec": 240
+    },
+    {
+      "name": "kvr-data",
+      "argv": [
+        "python3",
+        "ci/kvr_data_vm.py",
+        "--arch",
+        "x86",
+        "--image",
+        "kira.iso",
+        "--disk",
+        "kira.disk",
+        "--out",
+        "kvr-data-ci-out/x86"
+      ],
+      "timeout_sec": 240
+    },
+    {
+      "name": "wasm-bulk",
+      "argv": [
+        "python3",
+        "ci/wasm_bulk_vm.py",
+        "--arch",
+        "x86",
+        "--image",
+        "kira.iso",
+        "--disk",
+        "kira.disk",
+        "--out",
+        "wasm-bulk-ci-out/x86"
+      ],
+      "timeout_sec": 240
+    },
+    {
+      "name": "wasi-empty",
+      "argv": [
+        "python3",
+        "ci/wasi_empty_check.py",
+        "guest",
+        "--arch",
+        "x86",
+        "--image",
+        "kira.iso",
+        "--disk",
+        "kira.disk",
+        "--out",
+        "wasi-empty-ci-out/x86"
+      ],
+      "timeout_sec": 240
+    },
+    {
+      "name": "boot-profile",
+      "argv": [
+        "python3",
+        "ci/boot_profile_vm.py",
+        "--arch",
+        "x86",
+        "--image",
+        "kira.iso",
+        "--disk",
+        "kira.disk",
+        "--out",
+        "bootprofile-ci-out/x86"
+      ],
+      "timeout_sec": 240
+    },
+    {
+      "name": "display-mode",
+      "argv": [
+        "python3",
+        "ci/virtio_gpu_vm.py",
+        "--arch",
+        "x86",
+        "--image",
+        "kira.iso",
+        "--disk",
+        "kira.disk",
+        "--out",
+        "displaymode-ci-out/x86",
+        "--runtime-mode"
+      ],
+      "timeout_sec": 240
+    },
+    {
+      "name": "virtio-gpu",
+      "argv": [
+        "python3",
+        "ci/virtio_gpu_vm.py",
+        "--arch",
+        "x86",
+        "--image",
+        "kira.iso",
+        "--disk",
+        "kira.disk",
+        "--out",
+        "gpu-ci-out/x86"
+      ],
+      "timeout_sec": 240
+    }
+  ]
+}
