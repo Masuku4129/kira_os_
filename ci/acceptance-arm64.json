@@ -133,6 +133,25 @@
       "timeout_sec": 240
     },
     {
+      "name": "wasi-fresh",
+      "argv": [
+        "python3",
+        "ci/wasi_empty_check.py",
+        "guest",
+        "--fixture",
+        "fresh",
+        "--arch",
+        "arm64",
+        "--image",
+        "kira-arm64.img",
+        "--disk",
+        "kira-arm64.disk",
+        "--out",
+        "wasi-fresh-ci-out/arm64"
+      ],
+      "timeout_sec": 240
+    },
+    {
       "name": "boot-profile",
       "argv": [
         "python3",
