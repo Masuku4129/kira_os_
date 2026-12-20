@@ -1,0 +1,6 @@
+{"name": "kvr-native-peer-exit", "status": "passed", "exit_code": 0, "duration_sec": 8.827941, "error": null}
+
+--- stdout ---
+arm64: native non-last thread exit PASS (PID 1, status 7, 24 PMM pages)
+
+--- stderr ---

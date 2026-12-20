@@ -1,0 +1,18 @@
+{
+  "requested": [
+    "isolation",
+    "net-e1000",
+    "crash-isolation",
+    "drvman-edu",
+    "boot-bios"
+  ],
+  "selected": [
+    "boot-bios",
+    "isolation",
+    "net-e1000",
+    "crash-isolation",
+    "drvman-edu"
+  ],
+  "skipped": {},
+  "unknown": []
+}

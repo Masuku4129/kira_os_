@@ -1,0 +1,16 @@
+{
+  "requested": [
+    "usb-xhci",
+    "apps-edit",
+    "sound-ac97",
+    "drvman-quiet"
+  ],
+  "selected": [
+    "usb-xhci",
+    "apps-edit",
+    "sound-ac97",
+    "drvman-quiet"
+  ],
+  "skipped": {},
+  "unknown": []
+}

@@ -1,0 +1,7 @@
+{"name": "wasi-fresh", "status": "passed", "exit_code": 0, "duration_sec": 2.819053, "error": null}
+
+--- stdout ---
+kfstool: /wasm/wasi_fresh_stdio.wasm <- /home/runner/work/kira_os_/kira_os_/wasi-fresh-ci-out/x86/wasi_fresh_stdio.wasm (339 байт)
+{"mode": "guest", "ok": true, "arch": "x86", "module_sha256": "5ad0c90c155be651753c7ddaba0b361ceaca36266df29a23bc8ece98a3d8a6fd", "launches": [{"engine": "wasm: x86-64 native code, 496 bytes (JIT)", "pid": 1, "exit_code": 0, "pages_returned": 784, "payload": "wasi: stdout ready\nwasi: stderr ready\n"}, {"engine": "wasm: x86-64 native code, 496 bytes (JIT)", "pid": 2, "exit_code": 0, "pages_returned": 784, "payload": "wasi: stdout ready\nwasi: stderr ready\n"}]}
+
+--- stderr ---

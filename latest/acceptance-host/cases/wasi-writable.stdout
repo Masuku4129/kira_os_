@@ -1,0 +1,1 @@
+{"mode": "host", "ok": true, "module_sha256": "330923f2a499ce325e068abfae3d1188761967816a0d04ba95a16a400b125ed3", "engines": {"jit": "wasm: x86-64 native code, 616 bytes (JIT)", "interpreter": "wasm: interpreter mode"}}

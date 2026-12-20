@@ -1,0 +1,6 @@
+{"name": "wasi-seek", "status": "passed", "exit_code": 0, "duration_sec": 7.143684, "error": null}
+
+--- stdout ---
+{"mode": "host", "ok": true, "module_sha256": "5aa1d8b44820c4a171ebb9e1667581b26ddb5ceb8c52417f35fa68a8922ec432", "engines": {"jit": "wasm: x86-64 native code, 416 bytes (JIT)", "interpreter": "wasm: interpreter mode"}}
+
+--- stderr ---

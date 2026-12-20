@@ -1,0 +1,6 @@
+{"name": "memory-lifecycle", "status": "passed", "exit_code": 0, "duration_sec": 44.900711, "error": null}
+
+--- stdout ---
+x86: 32 successful and 8 nonzero memory lifecycle cycles passed
+
+--- stderr ---

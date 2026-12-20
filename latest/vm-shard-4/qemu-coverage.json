@@ -1,0 +1,18 @@
+{
+  "requested": [
+    "boot-1cpu",
+    "stress-3d",
+    "wasm-speed",
+    "cc-native",
+    "drv-bsd-dc"
+  ],
+  "selected": [
+    "boot-1cpu",
+    "wasm-speed",
+    "stress-3d",
+    "cc-native",
+    "drv-bsd-dc"
+  ],
+  "skipped": {},
+  "unknown": []
+}

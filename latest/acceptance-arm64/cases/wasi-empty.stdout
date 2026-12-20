@@ -1,0 +1,2 @@
+kfstool: /wasm/wasi_empty_context.wasm <- /home/runner/work/kira_os_/kira_os_/wasi-empty-ci-out/arm64/wasi_empty_context.wasm (536 байт)
+{"mode": "guest", "ok": true, "arch": "arm64", "module_sha256": "5e7338cf2e2a4037d67fe86443b1a63350ea8ce711f358584cbbdde3e1a241f6", "engine": "wasm: interpreter mode", "pid": 1, "exit_code": 7, "pages_returned": 700, "payload": "wasi: empty argv and environ\n"}

@@ -1,0 +1,7 @@
+{"name": "wasm-bulk", "status": "passed", "exit_code": 0, "duration_sec": 0.865168, "error": null}
+
+--- stdout ---
+kfstool: /wasm/bulk_overlap.wasm <- wasm-bulk-ci-out/arm64/bulk_overlap.wasm (199 байт)
+arm64 WASM bulk-memory: {"arch": "arm64", "ok": true, "module_sha256": "e822b5e697004a8da4b29d9584fc11ea46d212f470597c65ed00d4c1acc75c44", "engine": "wasm: interpreter mode", "pid": 1, "exit_code": 0, "pages_returned": 700, "payload": "ABABCDEF\nCDEFGHGH\n12!!!!78\n"}
+
+--- stderr ---

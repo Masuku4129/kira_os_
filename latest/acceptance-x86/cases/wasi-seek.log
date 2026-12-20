@@ -1,0 +1,7 @@
+{"name": "wasi-seek", "status": "passed", "exit_code": 0, "duration_sec": 2.618371, "error": null}
+
+--- stdout ---
+kfstool: /wasm/wasi_console_seek.wasm <- /home/runner/work/kira_os_/kira_os_/wasi-seek-ci-out/x86/wasi_console_seek.wasm (286 байт)
+{"mode": "guest", "ok": true, "arch": "x86", "module_sha256": "5aa1d8b44820c4a171ebb9e1667581b26ddb5ceb8c52417f35fa68a8922ec432", "engine": "wasm: x86-64 native code, 416 bytes (JIT)", "pid": 1, "exit_code": 0, "pages_returned": 783, "payload": "wasi: console remains writable\n"}
+
+--- stderr ---

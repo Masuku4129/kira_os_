@@ -1,0 +1,8 @@
+{"name": "kvr-gui-close", "status": "passed", "exit_code": 0, "duration_sec": 7.928412, "error": null}
+
+--- stdout ---
+kfstool: /wasm/closea.wasm <- /home/runner/work/kira_os_/kira_os_/kvr-gui-close-ci-out/arm64/closea.wasm (762 байт)
+kfstool: /wasm/closeb.wasm <- /home/runner/work/kira_os_/kira_os_/kvr-gui-close-ci-out/arm64/closeb.wasm (766 байт)
+arm64 KVR GUI cooperative close: {"arch": "arm64", "ok": true, "module_sha256": {"A": "6852c5bdacf078077afa2f62b94579f10dd7cccc37bb06cfe5f1aa6cd6b3616a", "B": "a613a4705fc2ff16fe02e2b5ea01361da94a772422664491c4b018bbea358b84"}, "warmup": [{"label": "B", "pid": 2, "code": 0, "pages": 700, "click": {"x": 688, "y": 385}}, {"label": "A", "pid": 1, "code": 0, "pages": 700, "click": {"x": 662, "y": 363}}, {"label": "B", "pid": 3, "code": 0, "pages": 700, "click": {"x": 714, "y": 407}}], "baseline": {"free_kib": 238668, "used_blocks": 7, "used_bytes": 54784, "slab_pages": 3, "large_pages": 13}, "measured": [{"label": "B", "pid": 5, "code": 0, "pages": 700, "click": {"x": 662, "y": 363}}, {"label": "A", "pid": 4, "code": 0, "pages": 700, "click": {"x": 636, "y": 341}}, {"label": "B", "pid": 6, "code": 0, "pages": 700, "click": {"x": 688, "y": 385}}], "after": {"free_kib": 238668, "used_blocks": 7, "used_bytes": 54784, "slab_pages": 3, "large_pages": 13}}
+
+--- stderr ---

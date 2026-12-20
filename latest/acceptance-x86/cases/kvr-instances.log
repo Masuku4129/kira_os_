@@ -1,0 +1,8 @@
+{"name": "kvr-instances", "status": "passed", "exit_code": 0, "duration_sec": 61.880969, "error": null}
+
+--- stdout ---
+kfstool: /wasm/kvrtwin.wasm <- kvr-ci-out/x86/kvrtwin.wasm (1656 байт)
+kfstool: /wasm/kvrexit.wasm <- kvr-ci-out/x86/kvrexit.wasm (1221 байт)
+x86 KVR concurrent instances: {"arch": "x86", "ok": true, "module_sha256": "b06a2682aad6b505fd1a184f784c996009a16b8ab98c04afdfb04df30f202b96", "self_exit_module_sha256": "db52a4be9031d1d0a5a493429f280b6630c55dc1e88246e89824d8fd977e53fe", "baseline": {"free_kib": 113732, "used_blocks": 9, "used_bytes": 140288, "slab_pages": 4, "large_pages": 34}, "seeds": ["00000000000004fd", "0000000000000509"], "pages_returned": {"2": 790, "3": 790}, "after": {"free_kib": 113732, "used_blocks": 9, "used_bytes": 140288, "slab_pages": 4, "large_pages": 34}, "self_exit_stack_warmup": {"before": {"free_kib": 113732, "used_blocks": 9, "used_bytes": 140288, "slab_pages": 4, "large_pages": 34}, "after": {"free_kib": 113716, "used_blocks": 9, "used_bytes": 140288, "slab_pages": 4, "large_pages": 34}, "pages_returned": {"5": 790, "6": 790, "7": 790}}, "self_exit": {"baseline": {"free_kib": 113716, "used_blocks": 9, "used_bytes": 140288, "slab_pages": 4, "large_pages": 34}, "early": {"pid": 8, "code": 7, "pages": 788}, "peer": {"pid": 9, "code": 0, "pages": 790}, "subsequent": {"pid": 10, "code": 0, "pages": 790}, "after": {"free_kib": 113716, "used_blocks": 9, "used_bytes": 140288, "slab_pages": 4, "large_pages": 34}}}
+
+--- stderr ---

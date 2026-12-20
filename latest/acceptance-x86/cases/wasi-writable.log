@@ -1,0 +1,7 @@
+{"name": "wasi-writable", "status": "passed", "exit_code": 0, "duration_sec": 2.668293, "error": null}
+
+--- stdout ---
+kfstool: /wasm/wasi_writable_stdio.wasm <- /home/runner/work/kira_os_/kira_os_/wasi-writable-ci-out/x86/wasi_writable_stdio.wasm (403 байт)
+{"mode": "guest", "ok": true, "arch": "x86", "module_sha256": "330923f2a499ce325e068abfae3d1188761967816a0d04ba95a16a400b125ed3", "engine": "wasm: x86-64 native code, 616 bytes (JIT)", "pid": 1, "exit_code": 0, "pages_returned": 784, "payload": "wasi: writable stdio\n"}
+
+--- stderr ---

@@ -1,0 +1,18 @@
+{
+  "requested": [
+    "boot-nvme",
+    "stress-spam-4",
+    "apps-wasm",
+    "mind-seed",
+    "drv-bsd-fxp"
+  ],
+  "selected": [
+    "boot-nvme",
+    "apps-wasm",
+    "mind-seed",
+    "stress-spam-4",
+    "drv-bsd-fxp"
+  ],
+  "skipped": {},
+  "unknown": []
+}

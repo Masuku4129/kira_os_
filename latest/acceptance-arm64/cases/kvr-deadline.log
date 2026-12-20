@@ -1,0 +1,7 @@
+{"name": "kvr-deadline", "status": "passed", "exit_code": 0, "duration_sec": 15.687273, "error": null}
+
+--- stdout ---
+kfstool: /wasm/kvrtimed.wasm <- kvr-deadline-ci-out/arm64/kvrtimed.wasm (379 байт)
+arm64 KVR voluntary execution deadline: {"arch": "arm64", "ok": true, "module_sha256": "11bf12d6277445afb7f2d71ccd0c56bb5b65ff93b083ea3c66f047485a499869", "unbounded": {"pid": 1, "code": 0, "pages_returned": 700}, "ample": {"pid": 2, "code": 0, "pages_returned": 700}, "baseline": {"free_kib": 123712, "used_blocks": 7, "used_bytes": 54784, "slab_pages": 2, "large_pages": 13}, "timed_out": {"pid": 3, "code": 124, "elapsed_ms": 101, "pages_returned": 700}, "after_timeout": {"free_kib": 123712, "used_blocks": 7, "used_bytes": 54784, "slab_pages": 2, "large_pages": 13}, "fresh": {"pid": 4, "code": 0, "pages_returned": 700}, "after_fresh": {"free_kib": 123712, "used_blocks": 7, "used_bytes": 54784, "slab_pages": 2, "large_pages": 13}}
+
+--- stderr ---

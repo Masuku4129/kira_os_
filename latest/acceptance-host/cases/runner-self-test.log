@@ -1,0 +1,10 @@
+{"name": "runner-self-test", "status": "passed", "exit_code": 0, "duration_sec": 3.477879, "error": null}
+
+--- stdout ---
+
+--- stderr ---
+.......
+----------------------------------------------------------------------
+Ran 7 tests in 3.406s
+
+OK

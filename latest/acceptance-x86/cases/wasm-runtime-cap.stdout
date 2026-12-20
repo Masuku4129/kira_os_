@@ -1,0 +1,1 @@
+x86 WASM runtime cap: {"arch": "x86", "ok": true, "module_sha256": "5c198ea6dc81c1ffaea5f3a2862fd84c5a3d1c5f1dedd9429061b0d97ab6f16b", "engine": "wasm: x86-64 native code, 720 bytes (JIT)", "pid": 1, "exit_code": 0, "pages_returned": 785, "payload": "wgrow: successful growth, exact limit refusal and preserved data\n"}

@@ -1,0 +1,117 @@
+KIRA BIOS stage2
+KIRA: initrd image read
+KIRA: kernel image read
+KIRA: entering kernel
+
+==================================================
+[KIRA OS] Kernel core starting...
+==================================================
+[KIRA BOOT] BootInfo v1 validated: memory ranges=9, modules=1, bytes=400.
+[KIRA BOOT] Early console is on screen.
+[KIRA GDT] GDT loaded (Ring0/Ring3 segments), TSS loaded with 3 IST stacks (#DF, NMI, #MC).
+[KIRA IDT] Configuring 64-bit Interrupt Descriptor Table...
+[KIRA IDT] IDT loaded: 32 exceptions (#DF/NMI/#MC on IST) + 16 IRQs + LAPIC spurious, other vectors -> unhandled trap.
+[KIRA FPU] x87 + SSE/SSE2 enabled; per-thread FXSAVE state (512 B) saved on every context switch.
+[KIRA PMM] Usable RAM per BootInfo map: 1023 MB; allocatable now (below 1 GB, minus kernel and bitmaps): 1018 MB; above 1 GB waiting to be mapped: 0 MB; bitmaps 64 KB.
+[KIRA VMM] Verifying paging state...
+[KIRA VMM] 4-level paging verified (identity 0-1 GB via 2 MB pages; map/unmap self-test passed); device MMIO window at 0xFFFFFF0000000000 shared by all address spaces.
+[KIRA VMM] NULL guard installed: first 2 MB split into 4 KB pages, page 0 unmapped.
+[KIRA VMM] SMEP not offered by this CPU.
+[KIRA VMM] SMAP not offered by this CPU (user copies are still checked and fault-safe).
+[KIRA RAM] Mapped RAM above 1 GB: 0 MB (2 MB pages, no-execute); edges lost to alignment or failures: 0 KB.
+[KIRA VMM] W^X kernel: ok (text=776 KB ro=132 KB rw=1051760 KB)
+[KIRA ACPI] rev 0 (RSDP found in BIOS memory), tables ok 5 bad 0 unmapped 0, CPUs 2, IOAPICs 1, HPET yes, PCIe ECAM 0xB0000000
+[KIRA HW] CPU AuthenticAMD family 15 model 107 stepping 1, virtual machine
+[KIRA HW] cores (ACPI): 2, RAM 1018 MB, address bits 40/48
+[KIRA HW] features: sse2 nx
+[KIRA HW] TSC not measured yet
+[KIRA HW] limits for this machine: program heap up to 509 MB per program, kernel keeps 63 MB free
+[KIRA HEAP] Kernel heap online: size classes 16..2016 B on pages, large blocks as page runs, grows with RAM.
+[KIRA SCHED] Preemptive scheduler online: threads core(critical) + idle, round-robin per priority class, quantum and per-process weight set by the mind state.
+[KIRA IMMUNE] Self baseline taken (SHA-256 of kernel .rodata+.text: 921345 bytes, prefix ff76860f...). 3 built-in antibodies + NOP-sled rule (>=24). Quarantine is saved to disk when one is present.
+[KIRA WATCHDOG] Software watchdog armed (5 s timeout, fed by main loop, checked by every core).
+[KIRA CONSOLE] Command line ready: type 'help' and press Enter.
+[KIRA PROC] up to 8 programs at once (2 cores, 1018 MB RAM).
+[KIRA SYSCALL] SYSCALL/SYSRET enabled: write, exit, ticks, sleep, yield, getpid, gfx, fs (sandbox /data/<name>), heap (quota), threads, futex, ports, shared memory, clock; user pointers validated.
+[KIRA PCI] 6 device(s) found.
+[KIRA IOMMU] No DMAR table: DMA isolation is not available, devices keep unrestricted DMA.
+[KIRA VIRTIO] Disk virtio-blk, 8 MB (PCI 0:2.0, virtio 1.0, completion by MSI-X interrupt, DMA not isolated).
+[KIRA AHCI] controller 0x8086:0x2922, AHCI 1.0, ports 6, 64-bit DMA, completion by MSI interrupt
+[KIRA AHCI] port 2: optical drive (ATAPI) - not used yet
+[KIRA DISK] vda: virtio-blk, 8 MB - system disk
+[KIRA EXPERIENCE] Disk found, no saved experience: this is the organism's first life.
+[KIRA FS] KiraFS mounted: 4532 KB free.
+[KIRA MIND] Mind online: learns this machine's norms (load, queue, memory, frame delays, disk, IPC, faults, syscalls), tunes the scheduler quantum by measurement, limits background programs when the screen is late, watches program behaviour against saved profiles, manages memory pressure. Mode: act, first life (no saved model).
+[KIRA FB] Bootloader mode: 1280x720x32 type 1 addr 0xFD000000
+[KIRA FB] 1280x720x32 linear framebuffer at 0xFD000000, write-combining (PAT); back buffer 3600 KB in RAM.
+[KIRA PAR] parallel helpers: 1 (compositor and other split work)
+[KIRA DISPLAY] Shell online: top bar (sections, clock, cores, memory, health), side launcher, apps Terminal / Mind / Files / Monitor / Settings, Ring 3 programs from /bin, neural background, fullscreen (F11), minimize (F10), damage tiles composed in parallel on all cores.
+[KIRA KEYBOARD] PS/2 IRQ1 handler registered (decoded by the input layer).
+[KIRA MOUSE] PS/2 mouse enabled (IRQ12, 3-byte packets).
+[KIRA NET] No supported network card: networking is off.
+[KIRA TIMER] PIT started, frequency 500 Hz, IRQ0 unmasked.
+[KIRA APIC] xAPIC mode: registers in the kernel MMIO window, base 0xFEE00000, id 0, version 0x14
+[KIRA OS] Core initialization complete. Enabling interrupts.
+[KIRA RTC] Real-time clock (CMOS, read as UTC): ВОСКРЕСЕНЬЕ, 20 ДЕКАБРЯ 2026 14:40
+[KIRA CPU] TSC 2596194 kHz, measured by PIT channel 2, 3x50 ms median.
+[KIRA APIC] Timer calibrated against TSC: 62509 kcounts/s (bus clock ~1000 MHz).
+[KIRA IOAPIC] id 0 at 0xFEC00000, version 0x20, 24 pins, GSI base 0
+[KIRA USB] No supported USB controller: keyboard and mouse stay on PS/2.
+[KIRA IRQ] IOAPIC delivery verified end-to-end: RTC -> IOAPIC -> LAPIC, 73 interrupts in 50 ms.
+[KIRA IRQ] LAPIC timer verified: 100 ticks in 200 ms (expected 100).
+[KIRA IRQ] APIC mode: LAPIC timer 500 Hz is the tick source, 2 device lines routed through IOAPIC, legacy PIC and PIT disabled.
+[KIRA SMP] Processors online: 2 of 2 (MADT).
+[KIRA SMP] IPI ping answered by 1 of 1 started processors. Each core runs its own scheduler tick and its own ready queue; idle cores take waiting work from busy ones.
+[KIRA SMP] TSC skew between cores: max 45 ns (measurement precision +-100 ns): clocks agree.
+[KIRA OS] Ready. Type 'help' and press Enter.
+
+кира> [KIRA DRV] drvd: устройства PCI без встроенного драйвера просмотрены, драйверов Ring 3 запущено: 0
+ai observe
+Разум: режим наблюдения - решения только записываются, всё изменённое возвращается к обычному
+кира> run mt peer-exit
+[KIRA PROC] pid 1 'mt' started from ELF: Ring 3, own address space, 3 page(s) of segments, W^X enforced, stack RW-NX.
+кира> [USER pid 1] native-peer: worker ready
+ps
+
+  ID  PID NAME             STATE    PRIO      CPU(ms)  SWITCHES  CORE
+  1  -  core             RUNNING  critical  585  224  0
+  2  -  idle             ready  idle  169  178  0
+  3  -  mind-tact        sleep  critical  2  16  0
+  4  -  explorer         sleep  normal  5  53  1
+  5  -  par-0            sleep  critical  0  1  0
+  6  -  display          sleep  critical  130  20  0
+  7  -  usb              zombie  critical  0  1  0
+  8  -  idle1            RUNNING  idle  224  73  1
+  9  1  mt               sleep  normal  3  10  0
+  10  1  mt               sleep  normal  1  1  1
+  quantum: 40 ms, context switches: 577, threads: 10 of 48
+
+кира> [KIRA MIND] первая жизнь: учусь, что для этой машины нормально
+[KIRA MIND] режим: наблюдение (решения только записываются)
+[USER pid 1] native-peer: worker exits 11
+ps
+
+  ID  PID NAME             STATE    PRIO      CPU(ms)  SWITCHES  CORE
+  1  -  core             RUNNING  critical  601  509  0
+  2  -  idle             ready  idle  2001  599  0
+  3  -  mind-tact        sleep  critical  4  95  0
+  4  -  explorer         sleep  normal  5  53  1
+  5  -  par-0            sleep  critical  0  1  0
+  6  -  display          sleep  critical  187  126  1
+  8  -  idle1            RUNNING  idle  2118  111  1
+  9  1  mt               sleep  normal  3  10  0
+  10  1  mt               zombie  normal  1  2  0
+  quantum: 40 ms, context switches: 1507, threads: 9 of 48
+
+кира> [USER pid 1] native-peer: main reads 42 and exits 7
+[KIRA PROC] pid 1 'mt' finished, exit code 7, address space destroyed (24 pages returned to PMM).
+status
+
+[STATUS] uptime ticks: 4225, precise clock ms: 8466
+[STATUS] PMM free: 1006 MB of 1018 MB
+[STATUS] kernel heap: 9 blocks, 137 KB in use; pages: 4 small-block, 34 large-block
+[STATUS] mind: health 100 (просыпается), mode observe, quantum 40 ms, decisions 0
+[STATUS] immune: kernel integrity OK, antibodies 3, quarantine 0
+[STATUS] LAPIC: enabled, id 0, timer 62509 kcounts/s (div 16); interrupts: IOAPIC
+
+кира> 

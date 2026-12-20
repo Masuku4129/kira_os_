@@ -1,0 +1,6 @@
+{"name": "wasm-growth", "status": "passed", "exit_code": 0, "duration_sec": 0.815155, "error": null}
+
+--- stdout ---
+arm64 WASM growth: {"arch": "arm64", "ok": true, "module_sha256": "3b3c372d0ad9dcbd91334d4db7e24eae101d0f86eb4322c7c9af05c7e5dcbed1", "engine": "wasm: interpreter mode", "pid": 1, "exit_code": 0, "pages_returned": 268, "payload": "wgrow: successful growth, exact limit refusal and preserved data\n"}
+
+--- stderr ---

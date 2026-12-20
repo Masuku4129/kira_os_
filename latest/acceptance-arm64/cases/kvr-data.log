@@ -1,0 +1,10 @@
+{"name": "kvr-data", "status": "passed", "exit_code": 0, "duration_sec": 22.000919, "error": null}
+
+--- stdout ---
+kfstool: /wasm/kvrsnap.wasm <- kvr-data-ci-out/arm64/kvrsnap.wasm (1110 байт)
+kfstool: /data/snap-apples <- kvr-data-ci-out/arm64/fixture.input (6 байт)
+kfstool: /data/snap-plums <- kvr-data-ci-out/arm64/fixture.input (6 байт)
+kfstool: /data/snap-long <- kvr-data-ci-out/arm64/fixture.input (16385 байт)
+arm64 KVR private data snapshot: {"arch": "arm64", "ok": true, "module_sha256": "3142e60477d48e798b01c914fcafea7a6eb90e46635cd70f7d69d4b7c6a9ea85", "ungranted": {"pid": 1, "pages": 701}, "warmup": {"a": {"pid": 2, "pages": 701}, "b": {"pid": 3, "pages": 701}}, "baseline": {"free_kib": 123692, "used_blocks": 7, "used_bytes": 54784, "slab_pages": 3, "large_pages": 13}, "after_oversize": {"free_kib": 123692, "used_blocks": 7, "used_bytes": 54784, "slab_pages": 3, "large_pages": 13}, "overlap": {"a": {"pid": 4, "pages": 701}, "b": {"pid": 5, "pages": 701}}, "after_pair": {"free_kib": 123692, "used_blocks": 7, "used_bytes": 54784, "slab_pages": 3, "large_pages": 13}, "fresh": {"pid": 6, "pages": 701}, "after_fresh": {"free_kib": 123692, "used_blocks": 7, "used_bytes": 54784, "slab_pages": 3, "large_pages": 13}}
+
+--- stderr ---

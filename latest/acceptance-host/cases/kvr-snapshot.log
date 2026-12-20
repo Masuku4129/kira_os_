@@ -1,0 +1,6 @@
+{"name": "kvr-snapshot", "status": "passed", "exit_code": 0, "duration_sec": 0.518004, "error": null}
+
+--- stdout ---
+KVR snapshot host: isolated bytes, bounded read, ownership and unwind PASS
+
+--- stderr ---

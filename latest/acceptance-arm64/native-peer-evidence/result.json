@@ -1,0 +1,18 @@
+{
+  "arch": "arm64",
+  "ok": true,
+  "elf_sha256": "bb0a23c33a13eca45d2e193cefc49886baf2b799db9da674aa7ee2483770e487",
+  "pid": 1,
+  "exit_code": 7,
+  "pmm_pages_returned": 24,
+  "initial_tids": [
+    6,
+    7
+  ],
+  "surviving_tid": 6,
+  "observed_live_threads": [
+    2,
+    1
+  ],
+  "shared_value": 42
+}

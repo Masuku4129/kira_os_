@@ -1,0 +1,7 @@
+QEMU prelaunch: PCI synthetic function 00:03.0; ARM SMMU metadata only: RID 0x18 -> SID 0x18, host node 4848, provider node 4624
+SMMU route tuple: 0000000000000018 0000000000000018 0000000000008004 0000000009050000 0000000000020000
+SMMU route tuple: 0000000000000018 0000000000000018 0000000000008004 0000000009050000 0000000000020000
+SMMUv3 QEMU: deny-only stream entry publish and revoke acknowledged PASS
+SMMUv3 QEMU: 521 command acknowledgements and confirmed disable PASS
+SMMUv3 QEMU: disabled queue stayed idle; restart preserved revoked entry PASS
+Same-VM ARM SMMU metadata + deny ACK/revoke only; guest shutdown verified

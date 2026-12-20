@@ -1,0 +1,6 @@
+{"name": "kvr-native-exit", "status": "passed", "exit_code": 0, "duration_sec": 1.015469, "error": null}
+
+--- stdout ---
+arm64: native thread exit PASS (PID 2, status 7, 18 PMM pages)
+
+--- stderr ---

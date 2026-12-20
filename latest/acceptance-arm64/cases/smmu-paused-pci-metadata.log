@@ -1,0 +1,8 @@
+{"name": "smmu-paused-pci-metadata", "status": "passed", "exit_code": 0, "duration_sec": 0.314442, "error": null}
+
+--- stdout ---
+QEMU {'micro': 2, 'minor': 2, 'major': 8}: prelaunch before/after, PCI identity (0, 3, 0, 2176, 6966, 17), RID 0x18
+ARM SMMU metadata only: RID 0x18 -> SID 0x18, host node 4848, provider node 4624
+SMMU route tuple: 0000000000000018 0000000000000018 0000000000008004 0000000009050000 0000000000020000
+
+--- stderr ---

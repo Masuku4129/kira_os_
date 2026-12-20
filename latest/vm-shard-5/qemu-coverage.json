@@ -1,0 +1,19 @@
+{
+  "requested": [
+    "boot-8cpu",
+    "limbo-spam",
+    "power-off",
+    "drv-edu",
+    "drvget-bsd"
+  ],
+  "selected": [
+    "boot-8cpu",
+    "limbo-spam",
+    "power-off",
+    "drv-edu"
+  ],
+  "skipped": {
+    "drvget-bsd": "OpenBSD recipe fixture generation failed (exit 1): ne_pci: license gate: dev/ic/dp8390.c: cannot identify a supported single-file license; refusing to label the recipe"
+  },
+  "unknown": []
+}

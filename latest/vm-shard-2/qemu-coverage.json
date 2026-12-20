@@ -1,0 +1,18 @@
+{
+  "requested": [
+    "boot-sata",
+    "stress-spam-2",
+    "net-virtio",
+    "mind-levers",
+    "drv-bsd-pcn"
+  ],
+  "selected": [
+    "boot-sata",
+    "net-virtio",
+    "mind-levers",
+    "stress-spam-2",
+    "drv-bsd-pcn"
+  ],
+  "skipped": {},
+  "unknown": []
+}

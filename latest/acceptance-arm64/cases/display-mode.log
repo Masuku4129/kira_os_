@@ -1,0 +1,6 @@
+{"name": "display-mode", "status": "passed", "exit_code": 0, "duration_sec": 22.6995, "error": null}
+
+--- stdout ---
+arm64: 4 GPU and fallback cases passed
+
+--- stderr ---

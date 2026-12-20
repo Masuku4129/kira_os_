@@ -1,0 +1,7 @@
+{"name": "wasi-empty", "status": "passed", "exit_code": 0, "duration_sec": 2.718415, "error": null}
+
+--- stdout ---
+kfstool: /wasm/wasi_empty_context.wasm <- /home/runner/work/kira_os_/kira_os_/wasi-empty-ci-out/x86/wasi_empty_context.wasm (536 байт)
+{"mode": "guest", "ok": true, "arch": "x86", "module_sha256": "5e7338cf2e2a4037d67fe86443b1a63350ea8ce711f358584cbbdde3e1a241f6", "engine": "wasm: x86-64 native code, 768 bytes (JIT)", "pid": 1, "exit_code": 7, "pages_returned": 784, "payload": "wasi: empty argv and environ\n"}
+
+--- stderr ---

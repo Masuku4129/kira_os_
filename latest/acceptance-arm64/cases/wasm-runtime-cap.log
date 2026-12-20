@@ -1,0 +1,6 @@
+{"name": "wasm-runtime-cap", "status": "passed", "exit_code": 0, "duration_sec": 0.815184, "error": null}
+
+--- stdout ---
+arm64 WASM runtime cap: {"arch": "arm64", "ok": true, "module_sha256": "5c198ea6dc81c1ffaea5f3a2862fd84c5a3d1c5f1dedd9429061b0d97ab6f16b", "engine": "wasm: interpreter mode", "pid": 1, "exit_code": 0, "pages_returned": 700, "payload": "wgrow: successful growth, exact limit refusal and preserved data\n"}
+
+--- stderr ---

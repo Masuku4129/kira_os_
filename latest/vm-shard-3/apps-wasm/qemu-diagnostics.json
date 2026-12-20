@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "logs": [
+    {
+      "path": "qemu.log",
+      "observed_offset": 0,
+      "bytes": 0,
+      "boundary": "observed",
+      "total": {
+        "invalid_reads": 0,
+        "invalid_writes": 0
+      },
+      "before_marker": {
+        "invalid_reads": 0,
+        "invalid_writes": 0
+      },
+      "after_marker": {
+        "invalid_reads": 0,
+        "invalid_writes": 0
+      },
+      "crossing_marker": {
+        "invalid_reads": 0,
+        "invalid_writes": 0
+      },
+      "serial_offset": 5924
+    }
+  ],
+  "note": "QEMU guest_errors includes firmware and guest. Offsets are best-effort, not ownership attribution."
+}

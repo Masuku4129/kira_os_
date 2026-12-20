@@ -1,0 +1,6 @@
+{"name": "virtio-gpu", "status": "passed", "exit_code": 0, "duration_sec": 3.719696, "error": null}
+
+--- stdout ---
+arm64: 3 GPU and fallback cases passed
+
+--- stderr ---

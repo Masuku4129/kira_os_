@@ -1,0 +1,6 @@
+{"name": "boot-profile", "status": "passed", "exit_code": 0, "duration_sec": 3.420478, "error": null}
+
+--- stdout ---
+x86: desktop -> console -> desktop (PASS)
+
+--- stderr ---

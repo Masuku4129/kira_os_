@@ -1,0 +1,6 @@
+{"name": "boot-profile", "status": "passed", "exit_code": 0, "duration_sec": 2.167592, "error": null}
+
+--- stdout ---
+arm64: desktop -> console -> desktop (PASS)
+
+--- stderr ---

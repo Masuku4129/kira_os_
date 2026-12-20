@@ -1,0 +1,18 @@
+{
+  "requested": [
+    "boot-ata",
+    "stress-spam",
+    "apps-view",
+    "sound-sb16",
+    "drv-bsd-ne2k"
+  ],
+  "selected": [
+    "boot-ata",
+    "stress-spam",
+    "apps-view",
+    "sound-sb16",
+    "drv-bsd-ne2k"
+  ],
+  "skipped": {},
+  "unknown": []
+}

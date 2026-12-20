@@ -1,0 +1,6 @@
+{"name": "wasi-monotonic", "status": "passed", "exit_code": 0, "duration_sec": 5.48078, "error": null}
+
+--- stdout ---
+{"mode": "host", "ok": true, "module_sha256": "01dbe3a752cbe4b62d298939e008daf63e1d112ec4263b19c12877391149ddc7", "engines": {"jit": "wasm: x86-64 native code, 576 bytes (JIT)", "interpreter": "wasm: interpreter mode"}}
+
+--- stderr ---
