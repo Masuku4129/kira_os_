@@ -25,6 +25,14 @@
       "timeout_sec": 95
     },
     {
+      "name": "smmu-same-vm-deny-metadata",
+      "argv": [
+        "python3",
+        "tests/arm_smmu_metadata_lab.py"
+      ],
+      "timeout_sec": 145
+    },
+    {
       "name": "kvr-instances",
       "argv": [
         "python3",
