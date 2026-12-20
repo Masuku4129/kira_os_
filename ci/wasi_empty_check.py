@@ -23,6 +23,7 @@ class Fixture(NamedTuple):
     payload: bytes
     status: int
     imports: int
+    guest_runs: int = 1
 
     @property
     def module(self):
@@ -40,6 +41,9 @@ FIXTURES = {
     "writable": Fixture("wasi_writable_stdio",
                         "330923f2a499ce325e068abfae3d1188761967816a0d04ba95a16a400b125ed3",
                         b"wasi: writable stdio", 0, 3),
+    "fresh": Fixture("wasi_fresh_stdio",
+                     "5ad0c90c155be651753c7ddaba0b361ceaca36266df29a23bc8ece98a3d8a6fd",
+                     b"wasi: stdout ready\nwasi: stderr ready", 0, 3, 2),
 }
 
 
@@ -74,6 +78,20 @@ def guest_exercise(g, arch, result, spec=FIXTURES["empty"]):
     g.expect(rb"\[KIRA FS\] KiraFS mounted", 0, 90)
     g.expect(re.escape(PROMPT), 0)
     g.command("ai observe")
+    if spec.guest_runs == 1:
+        result.update(guest_launch(g, arch, spec))
+        return
+    result["launches"] = []
+    pids = set()
+    for _ in range(spec.guest_runs):
+        launch = guest_launch(g, arch, spec)
+        if launch["pid"] in pids:
+            raise RuntimeError(f"guest reused process PID {launch['pid']}")
+        pids.add(launch["pid"])
+        result["launches"].append(launch)
+
+
+def guest_launch(g, arch, spec):
     start = g.command(f"wasm {spec.module}")
     spawned = g.expect(SPAWN, start)
     pid = int(spawned[1])
@@ -81,7 +99,8 @@ def guest_exercise(g, arch, result, spec=FIXTURES["empty"]):
     user = USER % pid
     engine = g.expect(rb"\n" + user + b"(" + ENGINE[arch] + b")", scan)
     pos = scan + engine.end()
-    output = g.expect(rb"\A" + user + re.escape(spec.payload) + rb"\r?\n", pos)
+    payload = b"".join(user + re.escape(line) + rb"\r?\n" for line in spec.payload.split(b"\n"))
+    output = g.expect(rb"\A" + payload, pos)
     pos += output.end()
     finish = g.expect(rb"\A" + user + spec.finish, pos)
     pos += finish.end()
@@ -90,8 +109,8 @@ def guest_exercise(g, arch, result, spec=FIXTURES["empty"]):
     trace = g.data[start:pos + cleanup.end()]
     if b"wasm: stopped:" in trace or re.search(ENGINE["arm64" if arch == "x86" else "x86"], trace):
         raise RuntimeError("guest trapped or selected unexpected engine")
-    result.update(engine=engine[1].strip().decode("ascii"), pid=pid, exit_code=spec.status,
-                  pages_returned=int(cleanup[1]), payload=spec.payload.decode("ascii") + "\n")
+    return dict(engine=engine[1].strip().decode("ascii"), pid=pid, exit_code=spec.status,
+                pages_returned=int(cleanup[1]), payload=spec.payload.decode("ascii") + "\n")
 
 
 def guest_mode(a, path, result, spec=FIXTURES["empty"]):
