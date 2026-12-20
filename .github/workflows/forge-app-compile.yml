@@ -42,3 +42,20 @@ jobs:
           java -cp "$classes" org.kiraos.forge.SerialTranscriptTest
           java -cp "$classes" org.kiraos.forge.GuestTerminalSessionTest
           java -cp "$classes" org.kiraos.forge.LocalGuestProcessTest
+  native-adapter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test real host exec adapter
+        run: python3 android/forge-app/tests/forge_runner_test.py
+      - name: Build ARM64 Bionic adapter with pinned NDK
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:?}"
+          sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          "$sdkmanager" --sdk_root="$sdk_root" 'ndk;27.2.12479018'
+          out=$(mktemp -d)
+          bash android/forge-app/native/build_runner.sh "$sdk_root/ndk/27.2.12479018" "$out/libkira_runner.so"
+          sha256sum "$out/libkira_runner.so"
