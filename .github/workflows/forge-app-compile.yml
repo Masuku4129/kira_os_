@@ -47,8 +47,11 @@ jobs:
           set -euo pipefail
           export FORGE_GUEST_ARTIFACT_ZIP="$RUNNER_TEMP/forge-dev20-arm64.zip"
           unset FORGE_VERIFIED_RUNNER
+          graph="$RUNNER_TEMP/forge-package-debug-graph.log"
+          gradle -p android/forge-app --no-daemon :apk:packageDebug --dry-run >"$graph"
+          grep -F ':apk:checkForgePackagingReadiness SKIPPED' "$graph"
           report="$RUNNER_TEMP/forge-packaging-readiness.log"
-          if gradle -p android/forge-app --no-daemon :apk:packageDebug >"$report" 2>&1; then
+          if gradle -p android/forge-app --no-daemon :apk:checkForgePackagingReadiness >"$report" 2>&1; then
             cat "$report"
             exit 1
           fi
