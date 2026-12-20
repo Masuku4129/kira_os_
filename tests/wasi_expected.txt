@@ -18,5 +18,12 @@ fdstat rc 0
 fdstat filetype 2
 seek stdout rc 70
 close stdout rc 0
+write closed stdout rc 8
+seek closed stdout rc 8
+stat closed stdout rc 8
+reclose stdout rc 8
 close fd 9 rc 8
-wasi: done
+close stdin rc 0
+stat closed stdin rc 8
+stderr still open rc 0
+wasi: stdio close lifecycle done

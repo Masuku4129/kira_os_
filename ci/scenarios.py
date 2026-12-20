@@ -247,9 +247,15 @@ ALL = [
         {"cmd": "wasm /wasm/wmix.wasm"}, {"sleep": 5}, {"cmd": "wasm /wasm/wmix0.wasm"}, {"sleep": 6},     # вызовы, i64, br_table, память, f64: -O2 и -O0
         {"log": [r"wasm: /wasm/wmix\.wasm - \d+ functions", r"wasm: /wasm/wmix0\.wasm - \d+ functions",
                  r"wmix: rec=d5041c4ef1eb0478 ind=0bdc8491374efd99 i64=df263e1ee75e2d7f sw=607fb6e15329d3f1 loop=7ba9ad70769b882d mem=bed6ff5566642000 f64=ea044c2d18dea474"]},
+        # The console queues this launch and returns its prompt before the app runs.
+        {"send": "wasm /wasm/wasitest.wasm"},
+        {"expect": r"write closed stdout rc 8\r?\n"},
+        {"expect": r"stderr still open rc 0\r?\n"},
+        {"expect": r"wasi: stdio close lifecycle done\r?\n"},
+        {"expect": r"\[KIRA PROC\] pid \d+ 'wasm' finished, exit code 3, address space destroyed \([1-9]\d* pages returned to PMM\)\.\r?\n"},
         {"cmd": "wasm /wasm/wgfx.wasm"}, {"sleep": 1.5}, {"shot": "wasm-gfx"}, {"sleep": 15},   # снимок - пока окно открыто
         {"log": [r"wgfx: frame0=%s frame30=%s" % WGFX, r"wgfx: 31 frames shown, ticks \d+"]},
-        {"log_forbid": NO_ERR + [r"wasm: stopped"]},
+        {"log_forbid": NO_ERR + [r"wasm: stopped", r"CLOSED STREAM MUST NOT WRITE"]},
     ], smp=2, mem="512M"),
     sc("wasm-speed", "WebAssembly: JIT x86-64 - плазма wgfx на стенде укладывается в порог по времени (до JIT на этом стенде было 1257 мс)", [
         {"log": BOOT_LOG},

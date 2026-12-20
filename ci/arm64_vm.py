@@ -156,7 +156,10 @@ SC = [
                ("test threads", [r"mt: .* - PASS"]),
                ("status", [r"interrupts: GICv3"]),
                ("wasm /wasm/wtest.wasm", [r"wtest:\ fib\(24\)=46368\ primes<20000=2262\ sort=ad642057dcc4b702\ switch=4148393079\ ops=ba422c8d525a9aea\ sext=269715", r"wasm: finished with code 0"]),
-               ("wasm /wasm/ftest.wasm", [r"ftest: mandel inside=662 iters=146978 pi=400921f61616ca3a f32sum=000000004004dfe3 hash=225e25f3d90cf161"])]),
+               ("wasm /wasm/ftest.wasm", [r"ftest: mandel inside=662 iters=146978 pi=400921f61616ca3a f32sum=000000004004dfe3 hash=225e25f3d90cf161"]),
+               ("wasm /wasm/wasitest.wasm", [
+                    r"write closed stdout rc 8", r"stderr still open rc 0", r"wasi: stdio close lifecycle done",
+                    r"\[KIRA PROC\] pid \d+ 'wasm' finished, exit code 3, address space destroyed \([1-9]\d* pages returned to PMM\)"])]),
     dict(name="arm64-drv", m="virt,gic-version=3", cpu="cortex-a72", smp=2, mem="512M", disk="virtio-blk-pci",
          allow=[r"process terminated", r"exception on core"], extra=["-device", "edu"],
          must=[r"Processors online: 2 of 2"],
