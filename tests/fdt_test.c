@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "fdt.h"
 #include "bootinfo.h"
+#include "../arch/aarch64/smmu_inventory_diag.h"
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
@@ -93,6 +94,16 @@ static unsigned build(void) {
 }
 
 int main(void) {
+    CHECK(smmu_diag_kind(0x06, 0x00, 0x80) == SMMU_DIAG_HOST_BRIDGE);
+    CHECK(smmu_diag_kind(0x06, 0x04, 0x01) == SMMU_DIAG_BRIDGE_CLASS);
+    CHECK(smmu_diag_kind(0x06, 0x07, 0x02) == SMMU_DIAG_BRIDGE_CLASS);
+    CHECK(smmu_diag_kind(0x01, 0x00, 0x00) == SMMU_DIAG_NON_BRIDGE);
+    CHECK(smmu_diag_kind(0x06, 0x00, 0x01) == SMMU_DIAG_AMBIGUOUS);
+    CHECK(smmu_diag_kind(0x01, 0x00, 0x01) == SMMU_DIAG_AMBIGUOUS);
+    CHECK(smmu_diag_kind(0x06, 0x04, 0x7f) == SMMU_DIAG_AMBIGUOUS);
+    CHECK(smmu_diag_kind(0x00, 0x00, 0x00) == SMMU_DIAG_AMBIGUOUS);
+    CHECK(smmu_diag_kind(0xff, 0xff, 0x00) == SMMU_DIAG_AMBIGUOUS);
+
     unsigned total = build();
     CHECK(fdt_valid(blob, sizeof blob) && fdt_tree_valid(blob, sizeof blob) && fdt_total_size(blob) == total);
 
