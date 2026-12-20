@@ -15,6 +15,18 @@ A lifecycle owner outside the Activity keeps at most one running guest session a
 
 Expose only local text input after explicit submit and a bounded green-on-black transcript in the UI. Decode UTF-8 once with a persistent reader across reads and feed `SerialTranscript`; it bounds rendered UTF-16 data, handles CRLF/backspace, and emits one bounded UTF-8 guest line on submit. It does not interpret ANSI sequences or set terminal privileges. The future Activity must report actual runner failures, never simulate guest output. Runner resource choices should be explicit and conservative: proposed starting point 1 GiB / two vCPUs, no 4 GiB request without Android memory availability and a tested cap. Resource selections and persistence need device evidence.
 
+## Compile-only Android project
+
+This is an Android library, not an APK project. `GuestTerminalActivity` displays the live local transcript in green on black, accepts a deliberate line submission, and retains its `GuestTerminalSession` across Activity recreation. The session reads UTF-8 off the UI thread, bounds its write queue, and closes the transport on final Activity destruction. The abstract opener must be implemented by the eventual packaging app using a verified native transport and private guest artifacts; there is no launcher entry or permission in the manifest.
+
+Project toolchain: [AGP 8.7.3, API 35, Gradle 8.9, JDK 17](https://developer.android.com/build/releases/agp-8-7-0-release-notes). On an installed Android SDK:
+
+```sh
+gradle -p android/forge-app --no-daemon compileDebugJavaWithJavac
+```
+
+This verifies Android source compatibility only. It does not install, execute or produce a guest APK.
+
 ## Offline check
 
 From repository root, using a local JDK:
@@ -23,6 +35,9 @@ From repository root, using a local JDK:
 classes=$(mktemp -d)
 javac -source 11 -target 11 -Xlint:all,-options -Werror -d "$classes" \
   android/forge-app/src/main/java/org/kiraos/forge/SerialTranscript.java \
-  android/forge-app/tests/SerialTranscriptTest.java
+  android/forge-app/src/main/java/org/kiraos/forge/GuestTerminalSession.java \
+  android/forge-app/tests/SerialTranscriptTest.java \
+  android/forge-app/tests/GuestTerminalSessionTest.java
 java -cp "$classes" org.kiraos.forge.SerialTranscriptTest
+java -cp "$classes" org.kiraos.forge.GuestTerminalSessionTest
 ```
