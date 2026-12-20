@@ -106,6 +106,20 @@ thread_t* sched_create_proc(const char* name, void (*entry)(void*), void* arg, t
 /* Все поля идентичности и политики задаются до публикации потока в очереди планировщика. */
 thread_t* sched_create_proc_ex(const char* name, void (*entry)(void*), void* arg, thread_prio_t prio,
                                uint64_t cr3, void* proc, uint32_t pid, uint32_t weight, uint32_t limit);
+/* Internal first-thread preparation, not a process handle or a syscall.
+   A nonzero ticket must be consumed synchronously by exactly one admit or abort;
+   do not block or pass it to another owner. The process resources remain with
+   the caller until admission. The scheduler owns only the stack and hidden slot.
+   Admit is allocation-free. Both terminal operations reject consumed tickets. */
+typedef struct {
+    uint64_t ticket;
+    unsigned slot;
+} sched_reservation_t;
+sched_reservation_t sched_reserve_first(const char* name, void (*entry)(void*), uint64_t root,
+                                        void* proc, uint32_t pid);
+int sched_admit_reserved(sched_reservation_t held);
+int sched_abort_reserved(sched_reservation_t held);
+
 // Вызывается из потока процесса при завершении: дальше он живёт в адресном пространстве ядра.
 void sched_detach_space(void);
 

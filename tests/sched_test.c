@@ -18,8 +18,35 @@ uint64_t timer_get_ticks(void) { return fake_ticks; }
 void uart_print(const char* s) { (void)s; }
 void uart_print_dec(uint64_t v) { (void)v; }
 void uart_print_hex(uint64_t v) { (void)v; }
-void* kmalloc(size_t n) { return malloc(n); }
-void kfree(void* p) { free(p); }
+static int watch_stacks, fail_stack_alloc;
+static unsigned stack_allocs, stack_frees;
+static void* watched_stack[8];
+
+void* kmalloc(size_t n) {
+    if (watch_stacks && n == SCHED_STACK_SIZE && fail_stack_alloc) {
+        fail_stack_alloc = 0;
+        return NULL;
+    }
+    void* p = malloc(n);
+    if (p && watch_stacks && n == SCHED_STACK_SIZE) {
+        stack_allocs++;
+        for (unsigned i = 0; i < sizeof watched_stack / sizeof watched_stack[0]; i++) {
+            if (!watched_stack[i]) { watched_stack[i] = p; break; }
+        }
+    }
+    return p;
+}
+
+void kfree(void* p) {
+    for (unsigned i = 0; p && i < sizeof watched_stack / sizeof watched_stack[0]; i++) {
+        if (watched_stack[i] == p) {
+            watched_stack[i] = NULL;
+            stack_frees++;
+            break;
+        }
+    }
+    free(p);
+}
 const void* fpu_initial_state(void) { static uint8_t z[512] __attribute__((aligned(16))); return z; }
 void context_switch(uint64_t* old_rsp_slot, uint64_t new_rsp) { (void)old_rsp_slot; (void)new_rsp; }
 
@@ -71,6 +98,85 @@ static void check_snapshot_cycles(const thread_t* t, unsigned cpu, int running) 
     CHECK(0 && "thread missing from scheduler snapshot");
 }
 
+static unsigned visible_pid(uint32_t pid, uint32_t* tid) {
+    thread_info_t snapshot[256];
+    const unsigned n = sched_snapshot(snapshot, 256);
+    unsigned found = 0;
+    for (unsigned i = 0; i < n; i++) {
+        if (snapshot[i].pid != pid) continue;
+        found++;
+        if (tid) *tid = snapshot[i].id;
+    }
+    return found;
+}
+
+static void exit_test_current(void) {
+    const int reason = setjmp(escape);
+    if (!reason) sched_exit();
+    CHECK(reason == 2);
+}
+
+static void test_reserved_proc(void) {
+    const uint32_t pid = 4050;
+    thread_t* boot = (thread_t*)sched_current();
+    const unsigned baseline = sched_runnable();
+    const int before_fails = fails;
+    const unsigned before_allocs = stack_allocs, before_frees = stack_frees;
+    void* owner = boot;  // inert owner token; the host never enters a user address space
+    watch_stacks = 1;
+
+    CHECK(!sched_reserve_first("invalid", NULL, 0x1000, owner, pid).ticket);
+    CHECK(stack_allocs == before_allocs && stack_frees == before_frees);
+    fail_stack_alloc = 1;
+    CHECK(!sched_reserve_first("no-stack", dummy, 0x1000, owner, pid).ticket);
+    CHECK(!fail_stack_alloc && stack_allocs == before_allocs && stack_frees == before_frees);
+
+    sched_reservation_t held = sched_reserve_first("reserved", dummy, 0x1000, owner, pid);
+    CHECK(held.ticket != 0);
+    if (!held.ticket) { watch_stacks = 0; return; }
+    CHECK(visible_pid(pid, NULL) == 0 && sched_runnable() == baseline);
+    CHECK(sched_set_proc_weight(pid, 8) == 0 && sched_set_proc_limit(pid, 25) == 0);
+    sched_wake_proc(owner);
+    CHECK(sched_reap() == 0 && stack_allocs == before_allocs + 1 && stack_frees == before_frees);
+
+    thread_t* peer = sched_create("reserve-peer", dummy, 0, PRIO_NORMAL);
+    CHECK(peer && peer != boot + held.slot);
+    if (!peer) { CHECK(sched_abort_reserved(held)); watch_stacks = 0; return; }
+    sched_sleep_ticks(2);
+    CHECK(sched_current() == peer && visible_pid(pid, NULL) == 0);
+    tick();
+    tick();
+    CHECK(sched_current() == boot);
+    CHECK(sched_admit_reserved(held));
+    CHECK(!sched_admit_reserved(held) && !sched_abort_reserved(held));
+    uint32_t tid = 0;
+    CHECK(visible_pid(pid, &tid) == 1 && tid && sched_thread_alive(tid));
+    CHECK(sched_runnable() == baseline + 2 && stack_allocs == before_allocs + 2);
+
+    sched_sleep_ticks(2);
+    CHECK(sched_current() == peer || sched_current()->pid == pid);
+    if (sched_current() == peer || sched_current()->pid == pid) exit_test_current();
+    CHECK(sched_current() == peer || sched_current()->pid == pid);
+    if (sched_current() == peer || sched_current()->pid == pid) exit_test_current();
+    tick();
+    tick();
+    CHECK(sched_current() == boot);
+    CHECK(!sched_thread_alive(tid));
+    CHECK(sched_reap() == 2 && visible_pid(pid, NULL) == 0 && sched_runnable() == baseline);
+    CHECK(stack_frees == before_frees + 2);
+
+    sched_reservation_t again = sched_reserve_first("abort", dummy, 0x1000, owner, pid);
+    CHECK(again.ticket && again.slot == held.slot && again.ticket != held.ticket);
+    CHECK(!sched_abort_reserved(held) && !sched_admit_reserved(held));
+    CHECK(sched_abort_reserved(again));
+    CHECK(!sched_abort_reserved(again) && !sched_admit_reserved(again));
+    CHECK(visible_pid(pid, NULL) == 0 && sched_runnable() == baseline);
+    CHECK(stack_allocs == before_allocs + 3 && stack_frees == before_frees + 3);
+    watch_stacks = 0;
+    if (fails == before_fails)
+        puts("scheduler reservation: invisible reserve, ordinary peer, one admit, exact reclaim and abort PASS");
+}
+
 int main(void) {
     setvbuf(stdout, 0, _IONBF, 0);
     (void)find;
@@ -78,6 +184,7 @@ int main(void) {
     CHECK(!strcmp(sched_current()->name, "core") && sched_current()->state == THREAD_RUNNING);
     thread_info_t info[256];
     CHECK(sched_snapshot(info, sched_thread_capacity()) == 2);   // core + idle
+    test_reserved_proc();
 
     /* The timed-wait path shares the heap with ordinary sleep. Explicit wake
        must remove an indefinite entry; a later finite wait may expire normally. */
@@ -252,17 +359,28 @@ int main(void) {
     for (int i = 0; i < (int)sched_thread_capacity() + 4; i++) { thread_t* t = sched_create("s", dummy, 0, PRIO_IDLE); if (t) spare[created++] = t; }
     printf("extra threads created: %d\n", created);
     CHECK(sched_create("over", dummy, 0, PRIO_NORMAL) == 0);
+    {
+        const unsigned allocs = stack_allocs, frees = stack_frees, ready = sched_runnable();
+        watch_stacks = 1;
+        CHECK(!sched_reserve_first("full", dummy, 0x1000, (void*)1, 4051).ticket);
+        watch_stacks = 0;
+        CHECK(stack_allocs == allocs + 1 && stack_frees == frees + 1 && sched_runnable() == ready);
+    }
     for (int i = 0; i < created; i++) { spare[i]->state = THREAD_UNUSED; free(spare[i]->stack_base); spare[i]->stack_base = 0; }
 
     // ---- 7b. несколько ядер: маска ядер, свой текущий и холостой поток у каждого, поток не живёт на двух ядрах ----
     {
         extern unsigned host_cpu;
+        sched_reservation_t claimed = sched_reserve_first("attach-peer", dummy, 0x1000, (void*)1, 4052);
+        CHECK(claimed.ticket);
         percpu_alloc(0); percpu_alloc(1);                          // таблица ядер: 0 (загрузочное) и 1
         host_cpu = 1;
         CHECK(sched_attach_cpu() == 0);
         thread_t* idle1 = (thread_t*)sched_current();
+        CHECK(idle1 != core + claimed.slot);
         CHECK(idle1 && idle1->prio == PRIO_IDLE && cm_is64(&idle1->affinity, 2) && idle1->on_cpu == 1);
         host_cpu = 0;
+        CHECK(sched_abort_reserved(claimed));
         check_snapshot_cycles(idle1, 1, 1);    // удалённое ядро исполняет свой idle
         CHECK(sched_current() != idle1);                          // у ядра 0 свой текущий поток
 
