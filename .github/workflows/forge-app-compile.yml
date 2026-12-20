@@ -37,6 +37,8 @@ jobs:
           javac --release 11 -Xlint:all -Werror -d "$classes" \
             src/main/java/org/kiraos/forge/SerialTranscript.java \
             src/main/java/org/kiraos/forge/GuestTerminalSession.java \
-            tests/SerialTranscriptTest.java tests/GuestTerminalSessionTest.java
+            src/main/java/org/kiraos/forge/LocalGuestProcess.java \
+            tests/SerialTranscriptTest.java tests/GuestTerminalSessionTest.java tests/LocalGuestProcessTest.java
           java -cp "$classes" org.kiraos.forge.SerialTranscriptTest
           java -cp "$classes" org.kiraos.forge.GuestTerminalSessionTest
+          java -cp "$classes" org.kiraos.forge.LocalGuestProcessTest

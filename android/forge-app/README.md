@@ -5,7 +5,7 @@ Master plan §C, §L, §M and §N. Package reserved for this launcher: `org.kira
 ## Build and evidence gate
 
 - GitHub CI must build the ARM64 pair `kira-arm64.img` and `kira-arm64.disk` from the exact selected commit. Verify the artifact using `python3 ci/build_manifest.py verify --profile arm64-qemu --commit FULL_SHA --root ARTIFACT_DIRECTORY`; an existing unsigned APK or an unrelated disk is not an input.
-- Require the real pinned, redistributable AArch64 Android native runner, its dependent libraries/license notices, and a tested Android transport. Do not silently use a desktop/Linux QEMU, stub, or previously signed APK. Whether the app can start a packaged executable automatically is unverified. JNI is viable only if the delivered runner actually exports an embedding API and its lifecycle is tested. Decide the ABI with the native runner owner; neither transport is implemented here.
+- Require the real pinned, redistributable AArch64 Android native runner, its dependent libraries/license notices, and a tested Android transport. Do not silently use a desktop/Linux QEMU, stub, or previously signed APK. Whether the app can start a packaged executable automatically is unverified. JNI is viable only if the delivered runner actually exports an embedding API and its lifecycle is tested. The direct process adapter below defines the expected ABI; there is no JNI implementation.
 - The APK job must stop before packaging when the guest/native inputs, verification, Android SDK/NDK, or signing are missing. A package that cannot start the guest is not a deliverable. Use a distinct signing identity for this package; do not imply in-place updates of previous products.
 - With all inputs, test installed app start/exit/restart and rotation on ARM64 Android. Verify the expected KIRA boot banner, exact harmless local console reply, persistence in the private guest disk after force-stop/relaunch, and device-specific resource failures. QEMU on a Linux host and the Java checks below are separate evidence, not Android proof.
 
@@ -17,7 +17,7 @@ Expose only local text input after explicit submit and a bounded green-on-black 
 
 ## Compile-only Android project
 
-This is an Android library, not an APK project. `GuestTerminalActivity` displays the live local transcript in green on black, accepts a deliberate line submission, and retains its `GuestTerminalSession` across Activity recreation. The session reads UTF-8 off the UI thread, bounds its write queue, and closes the transport on final Activity destruction. The abstract opener must be implemented by the eventual packaging app using a verified native transport and private guest artifacts; there is no launcher entry or permission in the manifest.
+This is an Android library, not an APK project. `GuestTerminalActivity` displays the live local transcript in green on black, accepts a deliberate line submission, and retains its `GuestTerminalSession` across Activity recreation. The session reads UTF-8 off the UI thread, bounds its write queue, and closes the transport on final Activity destruction. `LocalGuestTerminalActivity` supplies the direct-process opener described below. There is still no launcher entry or permission in the manifest.
 
 Project toolchain: [AGP 8.7.3, API 35, Gradle 8.9, JDK 17](https://developer.android.com/build/releases/agp-8-7-0-release-notes). On an installed Android SDK:
 
@@ -41,3 +41,11 @@ javac -source 11 -target 11 -Xlint:all,-options -Werror -d "$classes" \
 java -cp "$classes" org.kiraos.forge.SerialTranscriptTest
 java -cp "$classes" org.kiraos.forge.GuestTerminalSessionTest
 ```
+
+## Fixed local process adapter
+
+The future packaging app supplies verified private boot inputs `filesDir/guest/kira-arm64.img` and `filesDir/guest/kira-arm64.disk`. The library opens only `nativeLibraryDir/libkira_runner.so --kernel FILE --disk FILE --memory-mib 1024 --smp 2` as a direct process with distinct pipes; no user input becomes an executable or host argument. The stderr tail is independently drained and bounded to 4096 bytes. No boot is simulated; a started process and an open pipe are not proof that KIRA booted.
+
+The native executable must directly own its emulator lifetime (no detached descendants) and configure the known ARM headless route, as in dev.20 `ci/arm64_vm.py` / `ci/boot_profile_vm.py`: `virt,gic-version=3,accel=tcg`, Cortex-A72, headless serial stdio, no network, boot arguments `kira.boot=console`, and the passed raw disk as `virtio-blk-pci,drive=data,disable-legacy=on`. The native runner owns encoding argv paths, including QEMU drive syntax, without a shell. The Java layer does not implement these emulator switches. Disk lease `.kira-disk.lock` is held cooperatively in the canonical disk directory until the child exits, matching the independently developed disk-transfer contract. Stop requests process termination and escalates after a bounded wait; it does not claim a graceful guest filesystem shutdown.
+
+The host direct-child test proves argv, exact serial bytes, separate bounded stderr, disk locking, real exit status and stop; it does not boot QEMU. Android native runner, Android execution and a deployable APK are **unverified**. No earlier package is an input.
