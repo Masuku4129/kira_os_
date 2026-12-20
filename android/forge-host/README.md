@@ -42,3 +42,29 @@ bash android/forge-host/run-host-tests.sh
 успешный импорт и замену, сохранность предыдущих байтов при отказах, отказ при занятом гостем
 диске, точный экспорт и чтение файла `/data/test.txt` через штатный KiraFS-инструмент на копии.
 Требования к Android-рантайму будут подтверждаться отдельным инструментированным тестом.
+
+## First-run paired guest bootstrap
+
+Call `KiraGuestBootstrap.prepare(filesDir.toPath(), kernel, seedDisk)` off the main
+thread before any VM launch or disk transfers. Both `Asset` instances take the
+length, lower-case SHA-256, and an opener for their bundled asset. Resolve the
+two expected lengths and hashes from the independently pinned and checked CI
+manifest at APK build time; do not generate expected metadata from whatever
+bytes happen to be present in the APK staging directory.
+
+The helper does not precreate `guest/`. The permanent sibling
+`.kira-guest-init.lock` protects first publication. It publishes only the complete
+`guest/{kira-arm64.img,kira-arm64.disk}` pair via a same-directory atomic rename;
+there is no non-atomic fallback. The kernel and pristine disk copy must both
+match exactly, and the disk must pass KiraFS header validation. A normal failed
+attempt cleans its own staging. Staging left after abrupt process exit is
+ignored, never adopted. Do not remove active phase/VM lock files.
+
+Later launches require the existing kernel to match the trusted asset and the
+disk to be a regular file. They never reread the bundled disk, check the installed
+disk against the pristine hash, or replace it. Intentional kernel upgrades need
+their own transaction; a missing, mismatched, or incomplete existing guest is an
+error, not permission to reseed. After bootstrap, acquire the ordinary
+`KiraDiskTransfer.lockForGuest(filesDir.toPath().resolve("guest"))` lease
+until the VM has closed the disk. `CREATED_SYNC_UNCONFIRMED` means the complete
+pair was published but directory durability was not established.
