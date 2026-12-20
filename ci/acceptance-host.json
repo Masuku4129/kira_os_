@@ -1,0 +1,53 @@
+{
+  "cases": [
+    {
+      "name": "runner-self-test",
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "retain_results_test.py"
+      ],
+      "timeout_sec": 60
+    },
+    {
+      "name": "kvr-snapshot",
+      "argv": [
+        "python3",
+        "ci/acceptance_host_probe.py",
+        "kvr-snapshot"
+      ],
+      "timeout_sec": 120
+    },
+    {
+      "name": "dma-kdrv-release",
+      "argv": [
+        "python3",
+        "ci/acceptance_host_probe.py",
+        "dma-kdrv-release"
+      ],
+      "timeout_sec": 120
+    },
+    {
+      "name": "smmu-controller-model",
+      "argv": [
+        "python3",
+        "ci/acceptance_host_probe.py",
+        "smmu-controller-model"
+      ],
+      "timeout_sec": 120
+    },
+    {
+      "name": "host-regression",
+      "argv": [
+        "bash",
+        "tests/run_host_tests.sh"
+      ],
+      "timeout_sec": 780
+    }
+  ]
+}
