@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check pinned WASM bulk-memory or declared-limit growth in a real QEMU guest.
+"""Check pinned WASM bulk-memory or bounded growth in a real QEMU guest.
 
 Both architectures must execute the exact chosen host-conformance fixture. No production image is modified. The JSON result, fixture
 and separate serial/QEMU logs remain in the output directory.
@@ -28,6 +28,9 @@ PAYLOAD = (b"ABABCDEF", b"CDEFGHGH", b"12!!!!78")
 GROW_MODULE = "/wasm/wgrow-declared.wasm"
 # Both disk artifacts in CI 50620067734 had these exact 772 module bytes.
 GROW_SHA256 = "3b3c372d0ad9dcbd91334d4db7e24eae101d0f86eb4322c7c9af05c7e5dcbed1"
+# Both disk artifacts in CI 50625528194 had these exact 771 module bytes.
+CAP_MODULE = "/wasm/wgrow-runtime.wasm"
+CAP_SHA256 = "5c198ea6dc81c1ffaea5f3a2862fd84c5a3d1c5f1dedd9429061b0d97ab6f16b"
 GROW_PAYLOAD = (b"wgrow: successful growth, exact limit refusal and preserved data",)
 # The payload must be contiguous and consist of entire lines.
 USER = rb"\[USER pid %d\] "
@@ -78,12 +81,12 @@ def exercise(g, result, arch, module=MODULE, lines=PAYLOAD):
                                   for line in payload[0].splitlines()))
 
 
-def read_growth(kfstool, disk, out):
-    contents = subprocess.check_output([kfstool, disk, "cat", GROW_MODULE])
+def read_growth(kfstool, disk, out, module=GROW_MODULE, expected=GROW_SHA256):
+    contents = subprocess.check_output([kfstool, disk, "cat", module])
     digest = hashlib.sha256(contents).hexdigest()
-    if digest != GROW_SHA256:
+    if digest != expected:
         raise RuntimeError(f"prepackaged growth fixture checksum changed: {digest}")
-    (out / Path(GROW_MODULE).name).write_bytes(contents)
+    (out / Path(module).name).write_bytes(contents)
     return digest
 
 
@@ -106,15 +109,17 @@ def run(a):
         with tempfile.TemporaryDirectory(prefix="wasm-bulk-", dir=a.out) as temp:
             disk = Path(temp) / "work.disk"
             shutil.copyfile(a.disk, disk)
-            growth = a.fixture == "grow"
-            read_module = read_growth if growth else install
-            result["module_sha256"] = read_module(a.kfstool, disk, a.out)
+            growth = a.fixture != "bulk"
+            module = CAP_MODULE if a.fixture == "runtime-cap" else GROW_MODULE
+            expected = CAP_SHA256 if a.fixture == "runtime-cap" else GROW_SHA256
+            result["module_sha256"] = (read_growth(a.kfstool, disk, a.out, module, expected)
+                                       if growth else install(a.kfstool, disk, a.out))
             with (a.out / "serial.log").open("wb") as serial, (a.out / "qemu.log").open("wb") as qlog:
                 with subprocess.Popen(qemu_args(a, disk), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=qlog) as process:
                     try:
                         exercise(Guest(process, serial), result, a.arch,
-                                 GROW_MODULE if growth else MODULE, GROW_PAYLOAD if growth else PAYLOAD)
+                                 module if growth else MODULE, GROW_PAYLOAD if growth else PAYLOAD)
                     finally:
                         if process.poll() is None:
                             process.terminate()
@@ -127,13 +132,13 @@ def run(a):
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         result["error"] = str(error)
     (a.out / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    print(f"{a.arch} WASM {'growth' if a.fixture == 'grow' else 'bulk-memory'}: " + json.dumps(result))
+    print(f"{a.arch} WASM {'runtime cap' if a.fixture == 'runtime-cap' else 'growth' if a.fixture == 'grow' else 'bulk-memory'}: " + json.dumps(result))
     return 0 if result["ok"] else 1
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--fixture", choices=("bulk", "grow"), default="bulk")
+    p.add_argument("--fixture", choices=("bulk", "grow", "runtime-cap"), default="bulk")
     p.add_argument("--arch", choices=tuple(ENGINE), required=True)
     p.add_argument("--image", type=Path, required=True, help="x86 ISO or ARM64 kernel image")
     p.add_argument("--disk", type=Path, required=True, help="Built KiraFS disk (copied before use)")

@@ -271,6 +271,24 @@
         "wasm-growth-ci-out/x86"
       ],
       "timeout_sec": 240
+    },
+    {
+      "name": "wasm-runtime-cap",
+      "argv": [
+        "python3",
+        "ci/wasm_bulk_vm.py",
+        "--fixture",
+        "runtime-cap",
+        "--arch",
+        "x86",
+        "--image",
+        "kira.iso",
+        "--disk",
+        "kira.disk",
+        "--out",
+        "wasm-runtime-cap-ci-out/x86"
+      ],
+      "timeout_sec": 240
     }
   ]
 }
