@@ -1,0 +1,27 @@
+name: Forge host KiraFS transfer
+on:
+  pull_request:
+    paths:
+      - 'android/forge-host/**'
+      - '.github/workflows/forge-host-tests.yml'
+  push:
+    branches:
+      - 'forge/android-kirafs-transfer'
+    paths:
+      - 'android/forge-host/**'
+      - '.github/workflows/forge-host-tests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Test real KiraFS imports and exports on the host
+        run: bash android/forge-host/run-host-tests.sh
