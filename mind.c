@@ -646,7 +646,13 @@ void mind_tact_step(mind_t* s, const mind_tact_in_t* in, const mind_act_t* act) 
     uint32_t reserve = total / 10 > 200 ? total / 10 : 200;
     uint32_t spare = total > fg + reserve ? total - fg - reserve : 0;
     uint32_t budget = cap_x10 < spare ? cap_x10 : spare;
-    if (budget < 50 * nbg) budget = 50 * nbg;                     /* фон не останавливается совсем: от 5% каждому */
+    /* The per-program floor is in fractions of one CPU. Also keep the
+       aggregate target at 5% of the machine, within the configured cap.
+       Older saved models can contain a cap below the current UI minimum. */
+    uint32_t machine_floor = 50 * cores;
+    if (machine_floor > cap_x10) machine_floor = cap_x10;
+    if (budget < machine_floor) budget = machine_floor;
+    if (budget < 50 * nbg) budget = 50 * nbg;   /* preserve the per-program floor */
     /* Ядра простаивают (свободно больше целого ядра), а экран всё равно опаздывает - дело не в процессоре: ужимать
        фон бесполезно, работает темп фоновых окон (их кадры - работа экрана). */
     int cpu_short = in->busy_x10 + 1000 > total;
