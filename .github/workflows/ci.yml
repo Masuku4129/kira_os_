@@ -1,8 +1,9 @@
 name: kira
 
 concurrency:
-  group: kira-${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
-  cancel-in-progress: true
+  # Preserve older PR runs so a fix does not cancel the other lanes it was diagnosed against.
+  group: kira-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.sha || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name != 'pull_request' }}
 
 permissions:
   contents: read
@@ -160,10 +161,6 @@ jobs:
           ci/lint.sh
       - name: tools
         run: sudo apt-get update -q && sudo apt-get install -y -q clang lld nasm dosfstools mtools gnu-efi python3-cryptography python3-pil ca-certificates openssl
-      - name: KVR data snapshot private ownership model
-        run: |
-          clang -std=c11 -O1 -g -Wall -Wextra -Werror -I. -fsanitize=address,undefined tests/kvr_data_snapshot_test.c -o /tmp/kvr-data-snapshot-test
-          /tmp/kvr-data-snapshot-test
       - name: Mind synchronization source invariants
         run: python3 ci/check_mind_sync.py
       - name: QMP disconnect and QEMU log regression tests
@@ -174,21 +171,18 @@ jobs:
         run: python3 -m unittest ci.test_release_image
       - name: architecture release gate regression tests
         run: python3 -m unittest ci.test_release_gate
-      - name: host tests (unique models and core regressions; dedicated suites run separately)
+      - name: Parallel host regression and KVR / DMA acceptance
         env:
           KIRA_SKIP_GUI: "1"
           KIRA_SKIP_MIND: "1"
           KIRA_SKIP_DRIVER_E2E: "1"
           KIRA_SKIP_KCC: "1"
-        run: |
-          mkdir -p ci-out
-          set -o pipefail
-          bash tests/run_host_tests.sh 2>&1 | tee ci-out/host-tests.log
+        run: python3 ci/retain_results.py --spec ci/acceptance-host.json --out acceptance-host --jobs 3
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: vm-host-tests
-          path: ci-out/host-tests.log
+          name: acceptance-host
+          path: acceptance-host/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -417,22 +411,14 @@ jobs:
             kira-arm64.disk
             arm64-qemu-manifest.json
           if-no-files-found: error
-      - name: "scenarios (QEMU virt - GICv2/GICv3, 1-8 cores, EL1/EL2, exception vectors)"
+      - name: Parallel ARM64 platform, KVR, WASM and SMMUv3
         id: arm64-qemu
-        run: |
-          set -o pipefail
-          python3 ci/arm64_vm.py ci-out/arm64 2>&1 | tee arm64.txt
-          python3 ci/memory_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out mem-ci-out/arm64
-          python3 ci/kvr_instances_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out kvr-ci-out/arm64
-          python3 ci/kvr_deadline_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out kvr-deadline-ci-out/arm64
-          python3 ci/kvr_gui_close_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out kvr-gui-close-ci-out/arm64
-          python3 ci/kvr_data_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out kvr-data-ci-out/arm64
-          python3 ci/boot_profile_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out bootprofile-ci-out/arm64
-          python3 ci/virtio_gpu_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out displaymode-ci-out/arm64 --runtime-mode
-          python3 ci/virtio_gpu_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out gpu-ci-out/arm64
-          bash tests/arm_smmu_vm_test.sh gpu-ci-out/smmu-queue
-      - name: QEMU WASM bulk-memory conformance (ARM64 interpreter)
-        run: python3 ci/wasm_bulk_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out wasm-bulk-ci-out/arm64
+        run: python3 ci/retain_results.py --spec ci/acceptance-arm64.json --out acceptance-arm64 --jobs 2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: acceptance-arm64
+          path: acceptance-arm64/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -496,7 +482,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        # Shard 10 holds dedicated acceptance probes; 0–9 keep existing assignments.
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v4
       - name: Prepare writable apt archive cache
@@ -521,11 +508,13 @@ jobs:
       - name: kfstool (test files on the VM disk)
         run: gcc -O1 -Wall -DKFS_NO_THREADS -I. -Iarch/x86_64 -o tools/kfstool tools/kfstool.c kfs.c store.c sha256.c
       - name: mindseed (испытательное семя для сценария mind-seed - не результат обучения)
+        if: matrix.shard != 10
         run: |
           mkdir -p ci-out
           gcc -O1 -Wall -DKIRA_HOST_TEST -I. -Iarch/x86_64 -o tools/mindseed tools/mindseed.c mind.c mindnet.c
           tools/mindseed --fixture ci-out/mind_seed_fixture.bin
       - name: run assigned QEMU scenario batch
+        if: matrix.shard != 10
         run: |
           set -euo pipefail
           ci/make_flash.sh
@@ -552,76 +541,64 @@ jobs:
               command.extend(["--scenario", name])
           subprocess.run(command, check=True)
           PY
-      - name: memory lifecycle with a small RAM configuration
-        if: matrix.shard == 0
-        run: python3 ci/memory_vm.py --arch x86 --image kira.iso --disk kira.disk --out mem-ci-out/x86
-      - name: QEMU KVR overlapping ordinary instances
-        if: matrix.shard == 0
-        run: |
-          sudo apt-get install -y -q --no-install-recommends clang lld
-          python3 ci/kvr_instances_vm.py --arch x86 --image kira.iso --disk kira.disk --out kvr-ci-out/x86
-          python3 ci/kvr_deadline_vm.py --arch x86 --image kira.iso --disk kira.disk --out kvr-deadline-ci-out/x86
-          python3 ci/kvr_gui_close_vm.py --arch x86 --image kira.iso --disk kira.disk --out kvr-gui-close-ci-out/x86
-          python3 ci/kvr_data_vm.py --arch x86 --image kira.iso --disk kira.disk --out kvr-data-ci-out/x86
-      - name: QEMU WASM bulk-memory conformance (x86-64 JIT)
-        if: matrix.shard == 0
-        run: python3 ci/wasm_bulk_vm.py --arch x86 --image kira.iso --disk kira.disk --out wasm-bulk-ci-out/x86
-      - name: Persist and recover the desktop/console boot profile
-        if: matrix.shard == 0
-        run: python3 ci/boot_profile_vm.py --arch x86 --image kira.iso --disk kira.disk --out bootprofile-ci-out/x86
-      - name: Change and revert actual VirtIO resolution
-        if: matrix.shard == 0
-        run: python3 ci/virtio_gpu_vm.py --arch x86 --image kira.iso --disk kira.disk --out displaymode-ci-out/x86 --runtime-mode
-      - name: VirtIO graphics and console fallback
-        if: matrix.shard == 0
-        run: python3 ci/virtio_gpu_vm.py --arch x86 --image kira.iso --disk kira.disk --out gpu-ci-out/x86
+      - name: Compiler tools for dedicated QEMU probes
+        if: matrix.shard == 10
+        run: sudo apt-get install -y -q --no-install-recommends clang lld
+      - name: Parallel x86-64 memory, KVR, WASM and graphics
+        if: matrix.shard == 10
+        run: python3 ci/retain_results.py --spec ci/acceptance-x86.json --out acceptance-x86 --jobs 2
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.shard == 0
+        if: always() && matrix.shard == 10
+        with:
+          name: acceptance-x86
+          path: acceptance-x86/
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.shard == 10
         with:
           name: memory-lifecycle-x86
           path: mem-ci-out/x86/
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.shard == 0
+        if: always() && matrix.shard == 10
         with:
           name: kvr-instances-x86
           path: kvr-ci-out/x86/
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.shard == 0
+        if: always() && matrix.shard == 10
         with:
           name: kvr-deadline-x86
           path: kvr-deadline-ci-out/x86/
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.shard == 0
+        if: always() && matrix.shard == 10
         with:
           name: kvr-gui-close-x86
           path: kvr-gui-close-ci-out/x86/
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.shard == 0
+        if: always() && matrix.shard == 10
         with:
           name: kvr-data-x86
           path: kvr-data-ci-out/x86/
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.shard == 0
+        if: always() && matrix.shard == 10
         with:
           name: wasm-bulk-x86
           path: wasm-bulk-ci-out/x86/
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.shard == 0
+        if: always() && matrix.shard == 10
         with:
           name: boot-profile-x86
           path: bootprofile-ci-out/x86/
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.shard == 0
+        if: always() && matrix.shard == 10
         with:
           name: display-mode-x86
           path: displaymode-ci-out/x86/
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.shard == 0
+        if: always() && matrix.shard == 10
         with:
           name: virtio-gpu-x86
           path: gpu-ci-out/x86/
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && matrix.shard != 10
         with:
           name: vm-shard-${{ matrix.shard }}
           path: |
@@ -714,6 +691,12 @@ jobs:
         if: always()
         continue-on-error: true
         with:
+          pattern: acceptance-*
+          path: results
+      - uses: actions/download-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
           name: kira-audit
           path: results/audit
       - uses: actions/download-artifact@v4
@@ -778,6 +761,15 @@ jobs:
           ]
           lines = ["# KIRA OS — CI result", "", "| Stage | Result |", "|---|---|"]
           lines += [f"| {name} | **{os.getenv(key, 'missing')}** |" for name, key in jobs]
+          lines += ["", "## Parallel acceptance cases", ""]
+          for lane in ("host", "arm64", "x86"):
+              path = pathlib.Path("results") / f"acceptance-{lane}" / "summary.json"
+              try:
+                  summary = json.loads(path.read_text())
+                  for case in summary["cases"]:
+                      lines.append(f"- {lane}/{case['name']}: {case['status']} ({case['duration_sec']} s; exit {case['exit_code']})")
+              except (OSError, ValueError, KeyError, TypeError) as exc:
+                  lines.append(f"- {lane}: summary unavailable; check job status ({exc})")
           lines += ["", "## QEMU scenario results", ""]
           count = passed = failed = 0
           for path in sorted(pathlib.Path("results").rglob("result.json")):
@@ -827,6 +819,15 @@ jobs:
                   ("Mind quality","MIND_RESULT"),("GUI regression","GUI_RESULT"),("KCC compiler suite","KCC_RESULT"),
                   ("Driver installer end-to-end","DRIVER_RESULT"),("UEFI OVMF boot","UEFI_RESULT")]
           lines += ["| " + name + " | " + os.getenv(key,"missing") + " |" for name,key in jobs]
+          lines += ["", "## Parallel acceptance cases", ""]
+          for lane in ("host", "arm64", "x86"):
+              path = pathlib.Path("results") / f"acceptance-{lane}" / "summary.json"
+              try:
+                  summary = json.loads(path.read_text())
+                  for case in summary["cases"]:
+                      lines.append(f"- {lane}/{case['name']}: {case['status']} ({case['duration_sec']} s; exit {case['exit_code']})")
+              except (OSError, ValueError, KeyError, TypeError) as exc:
+                  lines.append(f"- {lane}: summary unavailable; check job status ({exc})")
           lines += ["", "## QEMU result files", ""]
           found = 0
           for path in sorted(root.rglob("result.json")):
