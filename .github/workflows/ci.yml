@@ -477,6 +477,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          name: kvr-native-exit-arm64
+          path: kvr-native-exit-ci-out/arm64/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
           name: wasm-bulk-arm64
           path: wasm-bulk-ci-out/arm64/
       - uses: actions/upload-artifact@v4
@@ -627,6 +632,11 @@ jobs:
         with:
           name: kvr-data-x86
           path: kvr-data-ci-out/x86/
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.shard == 10
+        with:
+          name: kvr-native-exit-x86
+          path: kvr-native-exit-ci-out/x86/
       - uses: actions/upload-artifact@v4
         if: always() && matrix.shard == 10
         with:

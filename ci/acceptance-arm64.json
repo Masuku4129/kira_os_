@@ -81,6 +81,22 @@
       "timeout_sec": 240
     },
     {
+      "name": "kvr-native-exit",
+      "argv": [
+        "python3",
+        "ci/native_thread_exit_vm.py",
+        "--arch",
+        "arm64",
+        "--image",
+        "kira-arm64.img",
+        "--disk",
+        "kira-arm64.disk",
+        "--out",
+        "kvr-native-exit-ci-out/arm64"
+      ],
+      "timeout_sec": 270
+    },
+    {
       "name": "wasm-bulk",
       "argv": [
         "python3",
