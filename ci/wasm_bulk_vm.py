@@ -27,8 +27,8 @@ ENGINE = {
 }
 PAYLOAD = (b"ABABCDEF", b"CDEFGHGH", b"12!!!!78")
 # The payload must be contiguous and consist of entire lines.
-RESULT = rb"\A" + rb"\r?\n".join(map(re.escape, PAYLOAD)) + rb"\r?\n"
-FINISH = rb"\Awasm: finished with code 0 in \d+ ms\r?\n"
+USER = rb"\[USER pid %d\] "
+FINISH = rb"wasm: finished with code 0 in \d+ ms\r?\n"
 
 
 def install(kfstool, disk, out):
@@ -50,15 +50,19 @@ def exercise(g, result, arch):
     g.expect(re.escape(PROMPT), 0)
     g.command("ai observe")
     start = g.command(f"wasm {MODULE}")
-    pid = int(g.expect(SPAWN, start)[1])
-    engine = g.expect(ENGINE[arch], start)
+    spawned = g.expect(SPAWN, start)
+    pid = int(spawned[1])
+    user = USER % pid
+    engine = g.expect(rb"(?:^|\n)" + user + ENGINE[arch], start + spawned.end())
     # Anchor the entire payload at the slice after the engine marker, rather than
     # looking for success strings anywhere in boot history or unrelated output.
-    first = start + engine.end()
-    result["engine"] = engine[0].rstrip(b"\r\n").decode("ascii")
-    payload = g.expect(RESULT, first)
+    first = start + spawned.end() + engine.end()
+    prefix = b"[USER pid %d] " % pid
+    result["engine"] = engine[0].strip(b"\r\n").removeprefix(prefix).decode("ascii")
+    result_pattern = rb"\A" + b"".join(user + re.escape(line) + rb"\r?\n" for line in PAYLOAD)
+    payload = g.expect(result_pattern, first)
     end = first + payload.end()
-    finish = g.expect(FINISH, end)
+    finish = g.expect(rb"\A" + user + FINISH, end)
     end += finish.end()
     pattern = EXIT.replace(rb"(\d+)", str(pid).encode(), 1) + rb"\.\r?\n"
     cleanup = g.expect(pattern, end)
@@ -67,7 +71,8 @@ def exercise(g, result, arch):
     if b"wasm: stopped:" in trace or re.search(ENGINE["arm64" if arch == "x86" else "x86"], trace):
         raise RuntimeError("guest selected unexpected engine or reported a trap")
     result.update(pid=pid, exit_code=0, pages_returned=int(cleanup[1]),
-                  payload=payload[0].replace(b"\r\n", b"\n").decode("ascii"))
+                  payload="".join(line.removeprefix(prefix).decode("ascii") + "\n"
+                                  for line in payload[0].splitlines()))
 
 
 def qemu_args(a, disk):

@@ -39,18 +39,18 @@ void pci_write16(const pci_dev_t* d, uint16_t off, uint16_t v) {
 int irqmode_pci_line(unsigned irq, int on) { (void)irq; (void)on; assert(0); return -1; }
 void irq_unregister_handler(unsigned irq) { (void)irq; assert(0); }
 
-static void check_release(int result, int pending) {
+static void check_release(int result, int pending, uint16_t readback, int confirmed) {
     bind_t b = {.dev = &device, .state = B_DEAD,
                 .dma = {{0x1000, 2}, {0x3000, 3}}, .ndma = 2,
                 .dma_pages = 5, .net_pa = 0x6000, .net_pages = 1,
-                .dma_unconfirmed = pending};
+                .dma_unconfirmed = pending, .stop_command = readback};
     owned = 6;
     free_calls = revoke_calls = 0;
     revoke_result = result;
     ndead = 1;
     release(&b);
-    assert(ndead == 0 && revoke_calls == (pending ? 0u : 1u));
-    if (result == IOMMU_OK && !pending) {
+    assert(ndead == 0 && revoke_calls == (pending || !confirmed ? 0u : 1u));
+    if (result == IOMMU_OK && !pending && confirmed) {
         assert(b.state == B_FREE && owned == 0 && free_calls == 3);
         assert(!b.ndma && !b.dma_pages && !b.net_pages);
     } else {
@@ -60,9 +60,12 @@ static void check_release(int result, int pending) {
 }
 
 int main(void) {
-    check_release(IOMMU_OK, 0);
-    check_release(IOMMU_E_HW, 0);
-    check_release(IOMMU_OK, 1);
+    check_release(IOMMU_OK, 0, PCI_CMD_INTX_OFF, 1);
+    check_release(IOMMU_OK, 0, UINT16_MAX, 0);
+    check_release(IOMMU_OK, 0, PCI_CMD_MASTER, 0);
+    check_release(IOMMU_OK, 0, PCI_CMD_MEM | PCI_CMD_IO, 0);
+    check_release(IOMMU_E_HW, 0, PCI_CMD_INTX_OFF, 1);
+    check_release(IOMMU_OK, 1, PCI_CMD_INTX_OFF, 1);
     puts("kdrv release: exact payload return after revoke, no return on uncertainty (PASS)");
     return 0;
 }
