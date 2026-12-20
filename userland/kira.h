@@ -31,7 +31,8 @@ static inline i64 ksys(u64 n, u64 a, u64 b, u64 c) {
 #endif
 
 enum { K_FS = 10, K_HEAP = 11 };
-enum { KFS_READ = 1, KFS_WRITE = 2, KFS_STAT = 3, KFS_LIST = 4, KFS_REMOVE = 5, KFS_GRANT_READ = 6, KFS_GRANT_STAT = 7, KFS_GRANT_NAME = 8, KFS_SYS_READ = 9, KFS_SYS_STAT = 10 };
+enum { KFS_READ = 1, KFS_WRITE = 2, KFS_STAT = 3, KFS_LIST = 4, KFS_REMOVE = 5, KFS_GRANT_READ = 6, KFS_GRANT_STAT = 7, KFS_GRANT_NAME = 8, KFS_SYS_READ = 9, KFS_SYS_STAT = 10,
+       KFS_KVR_READ = 20, KFS_KVR_SIZE = 21, KFS_KVR_CLOSE = 22 };
 typedef struct { u32 op, name_len; u64 name_ptr, buf_ptr, buf_len, off; } kfs_req_t;
 enum { K_WRITE = 1, K_EXIT = 2, K_TICKS = 3, K_SLEEP = 4, K_YIELD = 5, K_GETPID = 6,
        K_GFX_CREATE = 7, K_GFX_PRESENT = 8, K_GFX_EVENT = 9 };
@@ -71,6 +72,10 @@ static inline i64 k_file_remove(const char* name) { return k_fs(KFS_REMOVE, name
 static inline i64 k_file_list(char* buf, u64 cap) { return k_fs(KFS_LIST, "", 0, buf, cap, 0); }
 /* Файл, выданный при запуске (открыт из Проводника): размер, путь, чтение кусками (вне песочницы, только он). */
 static inline i64 k_grant_size(void) { return k_fs(KFS_GRANT_STAT, "", 0, (void*)0, 0, 0); }
+/* Independent operator-selected data snapshot; no path parameter. */
+static inline i64 k_kvr_data_size(void) { return k_fs(KFS_KVR_SIZE, 0, 0, 0, 0, 0); }
+static inline i64 k_kvr_data_read(void* buf, u64 len, u64 off) { return k_fs(KFS_KVR_READ, 0, 0, buf, len, off); }
+static inline i64 k_kvr_data_close(void) { return k_fs(KFS_KVR_CLOSE, 0, 0, 0, 0, 0); }
 static inline i64 k_grant_name(char* buf, u64 cap) { return k_fs(KFS_GRANT_NAME, "", 0, buf, cap, 0); }
 /* Общие файлы системы (/etc/ssl/<имя>), только чтение: корневые сертификаты. */
 static inline i64 k_sys_read(const char* name, void* buf, u64 cap, u64 off) { return k_fs(KFS_SYS_READ, name, k_strlen(name), buf, cap, off); }

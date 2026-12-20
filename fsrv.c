@@ -353,6 +353,7 @@ void fsrv_execute(fsrv_req_t* r) {
 #ifndef KIRA_HOST_TEST
 #include "vmm.h"
 #include "proc.h"
+#include "kobj.h"
 #include "sched.h"
 #include "cpu.h"
 #include "spinlock.h"
@@ -421,6 +422,19 @@ int64_t fsrv_syscall(uint64_t up) {
     fsrv_user_req_t u;                                                           /* своя копия: программа не изменит её во время проверки */
     if (copy_from_user(&u, up, sizeof u) != 0) return FS_E_ARG;
     uint32_t caps = proc_current_caps();
+    if (u.op >= FS_OP_KVR_READ && u.op <= FS_OP_KVR_CLOSE) {
+        if (!(caps & CAP_GRANT)) return proc_cap_denied(CAP_GRANT, 10), FS_E_DENIED;
+        if (u.name_ptr || u.name_len) return FS_E_ARG; /* No path or name in this namespace. */
+        int64_t result;
+        if (u.op == FS_OP_KVR_READ) {
+            if (u.buf_len > KVR_DATA_MAX || (u.buf_len && !u.buf_ptr)) return FS_E_ARG;
+            result = proc_kvr_data_read(u.buf_ptr, u.buf_len, u.off);
+        } else {
+            if (u.buf_ptr || u.buf_len || u.off) return FS_E_ARG;
+            result = u.op == FS_OP_KVR_SIZE ? proc_kvr_data_size() : proc_kvr_data_close();
+        }
+        return result == KE_BADH ? FS_E_DENIED : result == KE_ARG ? FS_E_ARG : result;
+    }
     if (u.op == FS_OP_SYS_READ || u.op == FS_OP_SYS_STAT) { if (!(caps & CAP_SYSFILES)) return proc_cap_denied(CAP_SYSFILES, 10), FS_E_DENIED; return sys_op(&u, "/etc/ssl/"); }
     if (u.op == FS_OP_INC_READ || u.op == FS_OP_INC_STAT) {       /* заголовки для компилятора: только kcc (имя известно ядру по манифесту) и только при CAP_FS */
         const char* who = proc_current_name();

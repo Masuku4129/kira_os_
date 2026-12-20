@@ -304,10 +304,29 @@ def gen_deep(outdir):
             funcs = [(2, [], lget(0) + c32(1) + b'\x6a'), (1, [I32, I32], km)]
             open(os.path.join(outdir, 'deep_%d_%02d.wasm' % (oi, k)), 'wb').write(module(funcs))
 
+def gen_bulk(outdir):
+    """Ordinary overlapping copies and a byte-truncating fill, all in bounds."""
+    def seed(addr, data):
+        return c32(addr) + c64(int.from_bytes(data, 'little')) + b'\x37\x03\x00'
+    def copy(dst, src, count):
+        return c32(dst) + c32(src) + c32(count) + b'\xfc\x0a\x00\x00'
+    def line(addr):
+        return c32(addr + 8) + c32(10) + b'\x3a\x00\x00' + c32(addr) + c32(9) + b'\x10\x00\x1a'
+
+    code = seed(0, b'ABCDEFGH') + copy(2, 0, 6) + line(0)       # ABABCDEF
+    code += seed(16, b'ABCDEFGH') + copy(16, 18, 6) + line(16)   # CDEFGHGH
+    code += seed(32, b'12345678')
+    code += c32(34) + c32(0x121) + c32(4) + b'\xfc\x0b\x00'     # 12!!!!78
+    code += line(32) + c32(0)
+    with open(os.path.join(outdir, 'bulk_overlap.wasm'), 'wb') as f:
+        f.write(module([(1, [], code)]))
+
+
 if __name__ == '__main__':
     mode, out = sys.argv[1], sys.argv[2]
     os.makedirs(out, exist_ok=True)
     if mode == 'ops': gen_ops(out)
     elif mode == 'traps': gen_traps(out)
     elif mode == 'deep': gen_deep(out)
+    elif mode == 'bulk': gen_bulk(out)
     else: gen_random(out, int(sys.argv[3]) if len(sys.argv) > 3 else 1, int(sys.argv[4]) if len(sys.argv) > 4 else 50)
