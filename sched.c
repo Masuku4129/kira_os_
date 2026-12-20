@@ -25,6 +25,9 @@ _Static_assert(_Alignof(thread_t) >= 16, "thread_t array must be 16-byte aligned
 static thread_t* threads;
 static unsigned thread_cap;
 static unsigned thread_hi;
+/* A claim owns a scheduler slot while all observers still see THREAD_UNUSED. */
+static uint64_t* reservation_tickets;
+static uint64_t next_reservation = 1;   /* under sched_lock; zero latches exhaustion */
 /* Текущий и холостой потоки лежат в данных процессора: каждое ядро видит своих. */
 /* Замок очереди готовности и таблицы потоков. Удерживается на время выбора и переключения: его отпускает уже
    новый поток (finish_switch), поэтому прежний поток не может стать готовым и попасть на другое ядро, пока
@@ -81,7 +84,7 @@ static void sleep_remove_locked(thread_t* t);
 // Свободный слот таблицы (вызывать под sched_lock); занятый слот расширяет границу обходов.
 static thread_t* take_slot(void) {
     for (unsigned i = 0; i < thread_cap; i++) {
-        if (threads[i].state == THREAD_UNUSED) {
+        if (threads[i].state == THREAD_UNUSED && !reservation_tickets[i]) {
             if (i + 1 > thread_hi) thread_hi = i + 1;
             sleep_remove_locked(&threads[i]);
             rq_remove(&threads[i]);         /* свободный слот в очереди не стоит; страховка от чужой правки состояния */
@@ -512,24 +515,10 @@ thread_t* sched_create_proc_ex(const char* name, void (*entry)(void*), void* arg
                          weight ? weight : SCHED_WEIGHT_NORMAL, limit, SCHED_AFFINITY_ALL, 0);
 }
 
-static thread_t* create_thread(const char* name, void (*entry)(void*), void* arg, thread_prio_t prio,
-                               uint64_t cr3, void* proc, uint32_t pid, uint32_t weight, uint32_t limit,
-                               cpumask_t affinity, uint32_t flags) {
-    if (!entry) return 0;
-    uint8_t* stack = kstack_new();
-    if (!stack) return 0;
-
-    uint64_t f = irq_save();
-    sl_lock();
-    thread_t* t = 0;
-    t = take_slot();
-    if (!t) {
-        spin_unlock_raw(&sched_lock);
-        irq_restore(f);
-        kstack_del(stack);
-        return 0;
-    }
-
+/* Caller owns the unused slot under sched_lock; setup does not publish it. */
+static void init_thread_locked(thread_t* t, uint8_t* stack, const char* name, void (*entry)(void*), void* arg,
+                               thread_prio_t prio, uint64_t cr3, void* proc, uint32_t pid, uint32_t weight,
+                               uint32_t limit, cpumask_t affinity, uint32_t flags) {
     *(uint64_t*)stack = STACK_CANARY;
 
     // Начальный кадр - как его снимает context_switch своей архитектуры (arch_sched.h): первый «возврат» уходит
@@ -538,7 +527,6 @@ static thread_t* create_thread(const char* name, void (*entry)(void*), void* arg
     uint64_t kstack_top = (uint64_t)(uintptr_t)top;
 
     t->rsp = arch_thread_stack(top, thread_trampoline);
-    t->id = next_id++;
     str_copy(t->name, name, SCHED_NAME_LEN);
     t->prio = prio;
     t->wake_tick = 0;
@@ -565,19 +553,109 @@ static thread_t* create_thread(const char* name, void (*entry)(void*), void* arg
     t->rq_cpu = -1;
     t->sleep_index = SLEEP_INDEX_NONE;
     __builtin_memcpy(t->fpu, fpu_initial_state(), FPU_STATE_SIZE);
+}
+
+static thread_t* create_thread(const char* name, void (*entry)(void*), void* arg, thread_prio_t prio,
+                               uint64_t cr3, void* proc, uint32_t pid, uint32_t weight, uint32_t limit,
+                               cpumask_t affinity, uint32_t flags) {
+    if (!entry) return 0;
+    uint8_t* stack = kstack_new();
+    if (!stack) return 0;
+
+    uint64_t f = irq_save();
+    sl_lock();
+    thread_t* t = 0;
+    t = take_slot();
+    if (!t) {
+        spin_unlock_raw(&sched_lock);
+        irq_restore(f);
+        kstack_del(stack);
+        return 0;
+    }
+
+    init_thread_locked(t, stack, name, entry, arg, prio, cr3, proc, pid, weight, limit, affinity, flags);
+    t->id = next_id++;
     make_ready_locked(t);        // последним: до этого слот считается свободным
     spin_unlock_raw(&sched_lock);
     irq_restore(f);
     return t;
 }
 
+sched_reservation_t sched_reserve_first(const char* name, void (*entry)(void*), uint64_t root,
+                                        void* proc, uint32_t pid) {
+    sched_reservation_t held = {0};
+    if (!name || !entry || !root || !proc || !pid) return held;
+    uint8_t* stack = kstack_new();
+    if (!stack) return held;
+
+    uint64_t f = irq_save();
+    sl_lock();
+    thread_t* t = next_reservation ? take_slot() : 0;
+    if (t) {
+        held.slot = (unsigned)(t - threads);
+        held.ticket = next_reservation++;
+        reservation_tickets[held.slot] = held.ticket;
+        t->id = 0;                       /* assign public ID only on admission */
+        init_thread_locked(t, stack, name, entry, proc, PRIO_NORMAL, root, proc, pid,
+                           SCHED_WEIGHT_NORMAL, 0, SCHED_AFFINITY_ALL, 0);
+    }
+    spin_unlock_raw(&sched_lock);
+    irq_restore(f);
+    if (!t) kstack_del(stack);
+    return held;
+}
+
+static thread_t* reserved_thread_locked(sched_reservation_t held) {
+    if (!held.ticket || held.slot >= thread_cap ||
+        reservation_tickets[held.slot] != held.ticket ||
+        threads[held.slot].state != THREAD_UNUSED) return 0;
+    return &threads[held.slot];
+}
+
+int sched_admit_reserved(sched_reservation_t held) {
+    uint64_t f = irq_save();
+    sl_lock();
+    thread_t* t = reserved_thread_locked(held);
+    const int admitted = t != 0;
+    if (admitted) {
+        reservation_tickets[held.slot] = 0;
+        t->id = next_id++;
+        t->last_cpu = this_cpu()->cpu_id;
+        make_ready_locked(t);
+    }
+    spin_unlock_raw(&sched_lock);
+    irq_restore(f);
+    return admitted;
+}
+
+int sched_abort_reserved(sched_reservation_t held) {
+    uint8_t* stack = 0;
+    uint64_t f = irq_save();
+    sl_lock();
+    thread_t* t = reserved_thread_locked(held);
+    const int aborted = t != 0;
+    if (aborted) {
+        stack = t->stack_base;
+        __builtin_memset(t, 0, sizeof *t);
+        t->rq_cpu = -1;
+        t->sleep_index = SLEEP_INDEX_NONE;
+        reservation_tickets[held.slot] = 0;
+    }
+    spin_unlock_raw(&sched_lock);
+    irq_restore(f);
+    if (aborted) kstack_del(stack);
+    return aborted;
+}
+
 void sched_init(unsigned cpus, uint64_t ram_kb) {
     thread_cap = scale_threads(cpus, ram_kb);
-    size_t bytes = (size_t)thread_cap * sizeof(thread_t) + _Alignof(thread_t);
+    size_t bytes = (size_t)thread_cap * (sizeof(thread_t) + sizeof(uint64_t)) + _Alignof(thread_t);
     uint8_t* raw = (uint8_t*)kmalloc(bytes);
     if (!raw) kernel_panic("Cannot allocate the thread table");
     threads = (thread_t*)(((uintptr_t)raw + _Alignof(thread_t) - 1) & ~(uintptr_t)(_Alignof(thread_t) - 1));
+    reservation_tickets = (uint64_t*)(threads + thread_cap);
     __builtin_memset(threads, 0, (size_t)thread_cap * sizeof(thread_t));
+    __builtin_memset(reservation_tickets, 0, (size_t)thread_cap * sizeof(*reservation_tickets));
     sleep_heap = (thread_t**)kmalloc((size_t)thread_cap * sizeof(thread_t*));
     if (!sleep_heap) kernel_panic("Cannot allocate the scheduler sleep heap");
     sleep_count = 0;
