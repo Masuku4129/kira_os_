@@ -24,6 +24,7 @@
 #include "pmm.h"
 #include "selftest_arm.h"
 #include "pci.h"
+#include "smmu_inventory_diag.h"
 #include "blk.h"
 #include "experience.h"
 #include "fscmd.h"
@@ -1224,6 +1225,8 @@ static void arm_smmu_inventory(const void* fdt, const kbi_header_t* bootinfo,
     }
     fdt_smmu_inventory_t inv = { .rows = smmu_owner_rows, .capacity = PCI_MAX_DEVS };
     unsigned unrouted = 0;
+    unsigned kinds[SMMU_DIAG_KIND_COUNT] = {0};
+    smmu_diag_kind_t first_kind = SMMU_DIAG_AMBIGUOUS;
     int checked_provider = -1;
     uint64_t mmio = 0, bytes = 0;
     for (int i = 0; i < pci_count(); i++) {
@@ -1259,6 +1262,9 @@ static void arm_smmu_inventory(const void* fdt, const kbi_header_t* bootinfo,
                 kprintf("[KIRA SMMU] Duplicate or full owner inventory; inventory discarded.\n");
                 return;
             }
+            const smmu_diag_kind_t kind = smmu_diag_kind(d->class_code, d->subclass, d->header_type);
+            if (inv.count == 1) first_kind = kind;
+            kinds[kind]++;
         } else {
             /* The map property is present and the route helper accepted its
                declaration; rc=1 means no range covers this requester. */
@@ -1270,9 +1276,19 @@ static void arm_smmu_inventory(const void* fdt, const kbi_header_t* bootinfo,
     const fdt_smmu_owner_t* owners = fdt_smmu_inventory_rows(&inv, &routes);
     kprintf("[KIRA SMMU] %u PCI function(s) have explicit stream routes; discovery only, no DMA authorization.\n",
             (uint64_t)routes);
-    if (owners && routes)
+    if (owners && routes) {
+        static const char* const labels[SMMU_DIAG_KIND_COUNT] = {
+            [SMMU_DIAG_HOST_BRIDGE] = "host-bridge",
+            [SMMU_DIAG_BRIDGE_CLASS] = "bridge-class",
+            [SMMU_DIAG_NON_BRIDGE] = "non-bridge",
+            [SMMU_DIAG_AMBIGUOUS] = "ambiguous",
+        };
         kprintf("[KIRA SMMU] Inventory: first requester %x -> stream %x; %u requester(s) unrouted.\n",
                 (uint64_t)owners[0].rid, (uint64_t)owners[0].sid, (uint64_t)unrouted);
+        kprintf("[KIRA SMMU] Route classes: first=%s; host-bridge=%u bridge-class=%u non-bridge=%u ambiguous=%u.\n",
+                labels[first_kind], (uint64_t)kinds[SMMU_DIAG_HOST_BRIDGE], (uint64_t)kinds[SMMU_DIAG_BRIDGE_CLASS],
+                (uint64_t)kinds[SMMU_DIAG_NON_BRIDGE], (uint64_t)kinds[SMMU_DIAG_AMBIGUOUS]);
+    }
 }
 
 /* ---------------- вход ---------------- */
