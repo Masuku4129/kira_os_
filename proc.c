@@ -225,9 +225,11 @@ static int spawn(const char* name, const void* image, size_t len, const char* gr
     p->shm_next = SHM_VA_BASE;
     p->syscalls = 0;
     p->killed_by_mind = 0;
+    char launch_name[sizeof p->name];
     unsigned k = 0;
-    while (name[k] && k < sizeof(p->name) - 1) { p->name[k] = name[k]; k++; }
-    p->name[k] = 0;
+    while (k + 1 < sizeof launch_name && name[k]) { launch_name[k] = name[k]; k++; }
+    launch_name[k] = 0;
+    __builtin_memcpy(p->name, launch_name, k + 1);
 
     { kmutex_t z = KMUTEX_INIT; p->kvr_data_lock = z; }
     if (snapshot && kvr_data_move(&p->kvr_data, snapshot) != KVR_DATA_OK) {
@@ -235,8 +237,8 @@ static int spawn(const char* name, const void* image, size_t len, const char* gr
         p->used = 0;
         return -1;
     }
-    thread_t* t = sched_create_proc_ex(p->name, user_entry, p, PRIO_NORMAL, root, p,
-                                       p->pid, SCHED_WEIGHT_NORMAL, 0);
+    thread_t* t = sched_create_proc_ex(launch_name, user_entry, p, PRIO_NORMAL, root, p,
+                                       pid, SCHED_WEIGHT_NORMAL, 0);
     if (!t) {
         uint8_t* rejected = kvr_data_take(&p->kvr_data);
         if (rejected) kfree(rejected);
@@ -245,11 +247,12 @@ static int spawn(const char* name, const void* image, size_t len, const char* gr
         return -1;
     }
 
-    uart_print("[KIRA PROC] pid "); uart_print_dec(p->pid);
-    uart_print(" '"); uart_print(p->name);
+    /* The first thread may already have exited; use only the launcher's copy. */
+    uart_print("[KIRA PROC] pid "); uart_print_dec(pid);
+    uart_print(" '"); uart_print(launch_name);
     uart_print("' started from ELF: Ring 3, own address space, "); uart_print_dec(info.pages);
     uart_print(" page(s) of segments, W^X enforced, stack RW-NX.\n");
-    return (int)p->pid;
+    return (int)pid;
 }
 
 static proc_t* current_proc(void) {
