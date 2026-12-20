@@ -62,6 +62,7 @@ void    proc_space_unlock(void);
 
 // Для Разума: снимок процессов, счётчик аварийных завершений, остановка по номеру, осторожный рост куч.
 typedef struct { uint32_t pid; char name[16]; uint32_t threads; uint32_t heap_kb; uint64_t syscalls; uint32_t dying; } proc_stat_t;
+/* Legacy policy accounting for complete named records, including configured reservations. */
 unsigned proc_stats(proc_stat_t* out, unsigned max);
 uint32_t proc_faults_total(void);
 int      proc_kill(uint32_t pid);

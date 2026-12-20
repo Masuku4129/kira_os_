@@ -382,9 +382,8 @@ static void sleep_insert_locked(thread_t* t) {
     sleep_publish_next();
 }
 
-/* Поток стал готовым (проснулся, создан, получил событие): в очередь подходящего ядра; ядру, где он должен идти
-   сразу, - пора выбрать заново (своему - флаг, чужому - межъядерное прерывание). Под sched_lock. */
-static void make_ready_locked(thread_t* t) {
+/* Publish readiness under sched_lock and return any remote IPI target. */
+static unsigned queue_ready_locked(thread_t* t) {
     if (t->state == THREAD_SLEEPING) sleep_remove_locked(t);
     t->state = THREAD_READY;
     t->ready_since = timer_get_ticks();
@@ -393,9 +392,15 @@ static void make_ready_locked(thread_t* t) {
     rq_push(c, t, t->weight > SCHED_WEIGHT_NORMAL);       /* тяжёлый (фокус, голодающий) - в голову очереди */
     percpu_t* me = this_cpu();
     percpu_t* pc = &percpu_table[c];
-    if (!pc->sched_on || !sched_ready) return;
+    if (!pc->sched_on || !sched_ready) return UINT32_MAX;
     if (pc == me) { if (me->current == me->idle || outranks(t, me->current)) me->need_resched = 1; }
-    else if (pc->current == pc->idle || outranks(t, pc->current)) RESCHED_CPU(c);
+    else if (pc->current == pc->idle || outranks(t, pc->current)) return c;
+    return UINT32_MAX;
+}
+
+static void make_ready_locked(thread_t* t) {
+    unsigned c = queue_ready_locked(t);
+    if (c != UINT32_MAX) RESCHED_CPU(c);
 }
 
 // Завершает переключение уже на стеке нового потока: прежний поток теперь можно запускать где угодно,
@@ -512,24 +517,10 @@ thread_t* sched_create_proc_ex(const char* name, void (*entry)(void*), void* arg
                          weight ? weight : SCHED_WEIGHT_NORMAL, limit, SCHED_AFFINITY_ALL, 0);
 }
 
-static thread_t* create_thread(const char* name, void (*entry)(void*), void* arg, thread_prio_t prio,
-                               uint64_t cr3, void* proc, uint32_t pid, uint32_t weight, uint32_t limit,
-                               cpumask_t affinity, uint32_t flags) {
-    if (!entry) return 0;
-    uint8_t* stack = kstack_new();
-    if (!stack) return 0;
-
-    uint64_t f = irq_save();
-    sl_lock();
-    thread_t* t = 0;
-    t = take_slot();
-    if (!t) {
-        spin_unlock_raw(&sched_lock);
-        irq_restore(f);
-        kstack_del(stack);
-        return 0;
-    }
-
+/* Caller owns the unused slot under sched_lock; setup does not publish it. */
+static void init_thread_locked(thread_t* t, uint8_t* stack, const char* name, void (*entry)(void*), void* arg,
+                               thread_prio_t prio, uint64_t cr3, void* proc, uint32_t pid, uint32_t weight,
+                               uint32_t limit, cpumask_t affinity, uint32_t flags) {
     *(uint64_t*)stack = STACK_CANARY;
 
     // Начальный кадр - как его снимает context_switch своей архитектуры (arch_sched.h): первый «возврат» уходит
@@ -538,7 +529,6 @@ static thread_t* create_thread(const char* name, void (*entry)(void*), void* arg
     uint64_t kstack_top = (uint64_t)(uintptr_t)top;
 
     t->rsp = arch_thread_stack(top, thread_trampoline);
-    t->id = next_id++;
     str_copy(t->name, name, SCHED_NAME_LEN);
     t->prio = prio;
     t->wake_tick = 0;
@@ -565,10 +555,71 @@ static thread_t* create_thread(const char* name, void (*entry)(void*), void* arg
     t->rq_cpu = -1;
     t->sleep_index = SLEEP_INDEX_NONE;
     __builtin_memcpy(t->fpu, fpu_initial_state(), FPU_STATE_SIZE);
+}
+
+static thread_t* create_thread(const char* name, void (*entry)(void*), void* arg, thread_prio_t prio,
+                               uint64_t cr3, void* proc, uint32_t pid, uint32_t weight, uint32_t limit,
+                               cpumask_t affinity, uint32_t flags) {
+    if (!entry) return 0;
+    uint8_t* stack = kstack_new();
+    if (!stack) return 0;
+
+    uint64_t f = irq_save();
+    sl_lock();
+    thread_t* t = 0;
+    t = take_slot();
+    if (!t) {
+        spin_unlock_raw(&sched_lock);
+        irq_restore(f);
+        kstack_del(stack);
+        return 0;
+    }
+
+    init_thread_locked(t, stack, name, entry, arg, prio, cr3, proc, pid, weight, limit, affinity, flags);
+    t->id = next_id++;
     make_ready_locked(t);        // последним: до этого слот считается свободным
     spin_unlock_raw(&sched_lock);
     irq_restore(f);
     return t;
+}
+
+int sched_prepare_first_stack(sched_first_stack_t* prepared) {
+    if (!prepared || prepared->stack) return 0;
+    prepared->stack = kstack_new();
+    return prepared->stack != 0;
+}
+
+int sched_discard_first_stack(sched_first_stack_t* prepared) {
+    if (!prepared || !prepared->stack) return 0;
+    uint8_t* stack = prepared->stack;
+    prepared->stack = 0;
+    kstack_del(stack);
+    return 1;
+}
+
+sched_first_result_t sched_commit_first(sched_first_stack_t* prepared, const char* name, void (*entry)(void*),
+                                        uint64_t root, void* proc, uint32_t pid) {
+    sched_first_result_t result = { .remote_cpu = UINT32_MAX };
+    if (!prepared || !prepared->stack || !name || !entry || !root || !proc || !pid) return result;
+
+    uint64_t f = irq_save();
+    sl_lock();
+    thread_t* t = take_slot();
+    if (t) {
+        init_thread_locked(t, prepared->stack, name, entry, proc, PRIO_NORMAL, root, proc, pid,
+                           SCHED_WEIGHT_NORMAL, 0, SCHED_AFFINITY_ALL, 0);
+        t->id = next_id++;
+        prepared->stack = 0;
+        result.remote_cpu = queue_ready_locked(t);
+        result.admitted = 1;
+    }
+    spin_unlock_raw(&sched_lock);
+    irq_restore(f);
+    return result;
+}
+
+void sched_notify_first(sched_first_result_t result) {
+    if (result.admitted && result.remote_cpu != UINT32_MAX) RESCHED_CPU(result.remote_cpu);
 }
 
 void sched_init(unsigned cpus, uint64_t ram_kb) {
@@ -1106,6 +1157,19 @@ void sched_wake_proc(void* proc) {
     sl_lock();
     for (unsigned i = 0; i < thread_hi; i++)
         if (threads[i].proc == proc && threads[i].state == THREAD_SLEEPING) make_ready_locked(&threads[i]);
+    spin_unlock_raw(&sched_lock);
+    irq_restore(f);
+}
+
+/* A late process wake does not follow a slot pointer into a new lifetime. */
+void sched_wake_proc_pid(void* proc, uint32_t pid) {
+    if (!proc || !pid) return;
+    uint64_t f = irq_save();
+    sl_lock();
+    for (unsigned i = 0; i < thread_hi; i++) {
+        thread_t* t = &threads[i];
+        if (t->state == THREAD_SLEEPING && t->pid == pid && t->proc == proc) make_ready_locked(t);
+    }
     spin_unlock_raw(&sched_lock);
     irq_restore(f);
 }

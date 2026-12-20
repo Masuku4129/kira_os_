@@ -42,6 +42,15 @@
       "timeout_sec": 120
     },
     {
+      "name": "wasi-monotonic",
+      "argv": [
+        "python3",
+        "ci/acceptance_host_probe.py",
+        "wasi-monotonic"
+      ],
+      "timeout_sec": 120
+    },
+    {
       "name": "kvr-snapshot",
       "argv": [
         "python3",

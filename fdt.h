@@ -50,4 +50,22 @@ int fdt_pci_single_ecam_host(const void* fdt);
 int fdt_smmuv3_registers(const void* fdt, int provider, uint64_t* base, uint64_t* size);
 
 
+/* Boot-only, declaration-only inventory. No MMIO or permission decision.
+   Caller supplies bounded storage; build and publication are single-writer.
+   Only a finished snapshot may be read. Wrong input rejects the whole draft. */
+typedef struct {
+    int host, provider;              /* validated FDT node offsets */
+    uint16_t rid;
+    uint32_t sid;
+    uint64_t aperture_base, aperture_size;
+} fdt_smmu_owner_t;
+typedef struct {
+    fdt_smmu_owner_t* rows;
+    unsigned capacity, count;
+    int failed, complete;
+} fdt_smmu_inventory_t;
+int fdt_smmu_inventory_add(fdt_smmu_inventory_t* inv, const fdt_smmu_owner_t* owner);
+void fdt_smmu_inventory_finish(fdt_smmu_inventory_t* inv);
+const fdt_smmu_owner_t* fdt_smmu_inventory_rows(const fdt_smmu_inventory_t* inv, unsigned* count);
+
 #endif

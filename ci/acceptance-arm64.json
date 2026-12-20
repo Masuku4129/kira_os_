@@ -152,6 +152,25 @@
       "timeout_sec": 240
     },
     {
+      "name": "wasi-monotonic",
+      "argv": [
+        "python3",
+        "ci/wasi_empty_check.py",
+        "guest",
+        "--fixture",
+        "monotonic",
+        "--arch",
+        "arm64",
+        "--image",
+        "kira-arm64.img",
+        "--disk",
+        "kira-arm64.disk",
+        "--out",
+        "wasi-monotonic-ci-out/arm64"
+      ],
+      "timeout_sec": 240
+    },
+    {
       "name": "boot-profile",
       "argv": [
         "python3",

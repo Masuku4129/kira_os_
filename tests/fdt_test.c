@@ -152,6 +152,33 @@ int main(void) {
     }
     CHECK(fdt_pci_single_ecam_host(blob) == pci);
     int smmu = fdt_find_path(blob, "/smmuv3");
+    /* The pure builder publishes a whole bounded snapshot, never a partial one. */
+    fdt_smmu_owner_t rows[2];
+    fdt_smmu_inventory_t inv = { .rows = rows, .capacity = 2 };
+    fdt_smmu_owner_t owner = { .host = pci, .provider = smmu, .rid = 0x10F, .sid = 0x30F,
+                               .aperture_base = 0x09050000, .aperture_size = 0x20000 };
+    unsigned count = 17;
+    CHECK(fdt_smmu_inventory_add(&inv, &owner) == 0);
+    CHECK(!fdt_smmu_inventory_rows(&inv, &count) && count == 0);
+    owner.rid = 0x200; owner.sid = 0x400;
+    CHECK(fdt_smmu_inventory_add(&inv, &owner) == 0);
+    fdt_smmu_inventory_finish(&inv);
+    CHECK(fdt_smmu_inventory_rows(&inv, &count) == rows && count == 2);
+    CHECK(rows[0].host == pci && rows[0].provider == smmu && rows[0].rid == 0x10F &&
+          rows[0].aperture_size == 0x20000 && rows[1].sid == 0x400);
+    CHECK(fdt_smmu_inventory_add(&inv, &owner) == -1);
+    inv = (fdt_smmu_inventory_t){ .rows = rows, .capacity = 1 };
+    CHECK(fdt_smmu_inventory_add(&inv, &owner) == 0);
+    owner.rid = 0x201; owner.sid = 0x401;
+    CHECK(fdt_smmu_inventory_add(&inv, &owner) == -1);
+    fdt_smmu_inventory_finish(&inv);
+    CHECK(!fdt_smmu_inventory_rows(&inv, &count) && count == 0);
+    inv = (fdt_smmu_inventory_t){ .rows = rows, .capacity = 2 };
+    CHECK(fdt_smmu_inventory_add(&inv, &owner) == 0);
+    owner.rid = 0x202;                 /* different requester, same stream */
+    CHECK(fdt_smmu_inventory_add(&inv, &owner) == -1);
+    fdt_smmu_inventory_finish(&inv);
+    CHECK(!fdt_smmu_inventory_rows(&inv, &count) && count == 0);
     int provider = -1;
     uint32_t sid = 0;
     CHECK(fdt_pci_smmuv3_route(blob, pci, 0x10F, &provider, &sid) == 0 && provider == smmu && sid == 0x30F);
