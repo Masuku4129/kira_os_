@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   compile:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -20,7 +20,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: sdkmanager 'platforms;android-35' 'build-tools;34.0.0'
+      - name: Install pinned SDK components on the hosted Android SDK
+        run: |
+          sdk_root=/usr/local/lib/android/sdk
+          sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          "$sdkmanager" --sdk_root="$sdk_root" 'platforms;android-35' 'build-tools;34.0.0'
+          test -f "$sdk_root/platforms/android-35/android.jar"
+          echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
       - name: Compile Android library only (no APK)
         run: gradle -p android/forge-app --no-daemon compileDebugJavaWithJavac
       - name: Run offline terminal model tests
