@@ -87,8 +87,11 @@ static void test_clean_cache(void *context, const void *address, size_t length)
     ++clean_calls;
 }
 
-static void reset_test_platform(void)
+/* Every reset starts a new synthetic controller and allocator; it is not
+   the production disable path, which deliberately retains resources. */
+static void reset_test_platform(struct kira_smmu *smmu)
 {
+    memset(smmu, 0, sizeof(*smmu));
     memset(registers_page, 0, sizeof(registers_page));
     memset(dma_pool, 0xa5, sizeof(dma_pool));
     alloc_calls = free_calls = clean_calls = map_calls = 0;
@@ -122,30 +125,28 @@ int main(void)
     struct kira_smmu_platform p;
 
     /* Mandatory cleanup callback is validated before MMIO mapping. */
-    reset_test_platform();
+    reset_test_platform(&smmu);
     p = platform();
     p.free_dma_pages = 0;
-    memset(&smmu, 0, sizeof(smmu));
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_INVALID);
     CHECK(map_calls == 0 && alloc_calls == 0);
 
     /* Physical register base must be page aligned. */
-    reset_test_platform();
+    reset_test_platform(&smmu);
     p = platform();
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100001u, &p) == KIRA_SMMU_INVALID);
     CHECK(map_calls == 0);
 
     /* Unsupported identification is rejected before allocating DMA memory. */
-    reset_test_platform();
+    reset_test_platform(&smmu);
     *(uint32_t *)(registers_page + 0x0000u) = 0;
     p = platform();
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_UNSUPPORTED);
     CHECK(map_calls == 1 && alloc_calls == 0);
 
     /* Successful prepare allocates one 16 KiB stream table and two queues. */
-    reset_test_platform();
+    reset_test_platform(&smmu);
     p = platform();
-    memset(&smmu, 0, sizeof(smmu));
     *(uint32_t *)(registers_page + 0x0020u) = 0x0du;
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_OK);
     CHECK(*(uint32_t *)(registers_page + 0x0020u) == 0u);
@@ -176,7 +177,7 @@ int main(void)
     CHECK(*(uint32_t *)(registers_page + 0x10acu) == 0u);
 
     /* Control-register ACK alone is not a command-completion ACK. */
-    reset_test_platform();
+    reset_test_platform(&smmu);
     p = platform(); model = &smmu; ack_control = stall_cmd = 1;
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_OK);
     CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_TIMEOUT);
@@ -198,7 +199,7 @@ int main(void)
     CHECK(!smmu.enabled && alloc_calls == 3 && free_calls == 0 && map_calls == 1);
     puts("arm_smmu: command ACK, ring wrap, stalled/error refusal and confirmed disable (PASS)");
 
-    reset_test_platform();
+    reset_test_platform(&smmu);
     p = platform(); model = &smmu; ack_control = 1; test_sid = 255;
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_OK);
     CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_OK);
@@ -238,7 +239,7 @@ int main(void)
     puts("arm_smmu: deny-only STE publish/revoke, ring boundary and incomplete fence (PASS)");
 
     /* Withhold the stop ACK while the simulated controller is still active. */
-    reset_test_platform();
+    reset_test_platform(&smmu);
     p = platform(); model = &smmu; ack_control = 1;
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_OK);
     CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_OK);
@@ -263,55 +264,48 @@ int main(void)
     puts("arm_smmu: missing stop ACK blocks commands and retains control allocations (PASS)");
 
     /* Hardware with a narrower SID field must not expose unreachable STEs. */
-    reset_test_platform();
+    reset_test_platform(&smmu);
     *(uint32_t *)(registers_page + 0x0004u) = (8u << 21) | (8u << 16) | 4u;
-    memset(&smmu, 0, sizeof(smmu));
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_OK);
     CHECK(smmu.stream_id_limit == 16u);
     CHECK(*(uint32_t *)(registers_page + 0x0088u) == 4u);
 
     /* Reject hardware that cannot implement this fixed 256-entry CMDQ. */
-    reset_test_platform();
+    reset_test_platform(&smmu);
     *(uint32_t *)(registers_page + 0x0004u) = (7u << 21) | (8u << 16) | 8u;
-    memset(&smmu, 0, sizeof(smmu));
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_UNSUPPORTED);
     CHECK(alloc_calls == 0);
 
     /* Preset hardware tables/queues are read-only and must not be overwritten. */
-    reset_test_platform();
+    reset_test_platform(&smmu);
     *(uint32_t *)(registers_page + 0x0004u) |= (1u << 30);
-    memset(&smmu, 0, sizeof(smmu));
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_UNSUPPORTED);
     CHECK(alloc_calls == 0);
-    reset_test_platform();
+    reset_test_platform(&smmu);
     *(uint32_t *)(registers_page + 0x0004u) |= (1u << 29);
-    memset(&smmu, 0, sizeof(smmu));
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_UNSUPPORTED);
     CHECK(alloc_calls == 0);
 
     /* Failure allocating CMDQ must release the already allocated stream table. */
-    reset_test_platform();
+    reset_test_platform(&smmu);
     p = platform();
     fail_alloc_at = 2;
-    memset(&smmu, 0, sizeof(smmu));
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_MEMORY_FAILED);
     CHECK(alloc_calls == 2 && free_calls == 1 && freed_pages == 7u);
     CHECK(smmu.stream_table == 0 && smmu.stream_table_physical == 0);
 
     /* Failure allocating EVTQ must release CMDQ and the stream table. */
-    reset_test_platform();
+    reset_test_platform(&smmu);
     p = platform();
     fail_alloc_at = 3;
-    memset(&smmu, 0, sizeof(smmu));
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_MEMORY_FAILED);
     CHECK(alloc_calls == 3 && free_calls == 2 && freed_pages == 8u);
     CHECK(smmu.cmdq == 0 && smmu.stream_table == 0);
 
     /* An unaligned DMA address is rejected and the allocation is returned. */
-    reset_test_platform();
+    reset_test_platform(&smmu);
     p = platform();
     misalign_alloc_at = 1;
-    memset(&smmu, 0, sizeof(smmu));
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_MEMORY_FAILED);
     CHECK(alloc_calls == 1 && free_calls == 1 && freed_pages == 7u);
     CHECK(smmu.stream_table == 0);
