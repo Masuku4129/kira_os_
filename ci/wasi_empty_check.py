@@ -44,6 +44,9 @@ FIXTURES = {
     "fresh": Fixture("wasi_fresh_stdio",
                      "5ad0c90c155be651753c7ddaba0b361ceaca36266df29a23bc8ece98a3d8a6fd",
                      b"wasi: stdout ready\nwasi: stderr ready", 0, 3, 2),
+    "monotonic": Fixture("wasi_monotonic_clock",
+                         "01dbe3a752cbe4b62d298939e008daf63e1d112ec4263b19c12877391149ddc7",
+                         b"wasi: monotonic samples ordered", 0, 3),
 }
 
 
