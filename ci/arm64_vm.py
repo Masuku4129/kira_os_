@@ -531,6 +531,10 @@ def run(sc, out):
     res = {"name": sc["name"], "ok": err is None, "error": err, "seconds": round(time.time() - t0, 1)}
     json.dump(res, open(os.path.join(d, "result.json"), "w"), ensure_ascii=False)
     print(("OK  " if res["ok"] else "FAIL"), sc["name"], res["seconds"], "с", err or "", flush=True)
+    # Optional host-only progress for the retaining runner, never guest log text.
+    if os.environ.get("KIRA_COLLECT_ARM64_PROGRESS") == "1":
+        state = "OK" if res["ok"] else "FAIL"
+        print(f"KIRA_ARM64_RESULT {state} {sc['name']} {res['seconds']:.1f}", flush=True)
     return res["ok"]
 
 
