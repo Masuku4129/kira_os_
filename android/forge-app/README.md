@@ -49,3 +49,40 @@ The future packaging app supplies verified private boot inputs `filesDir/guest/k
 The native executable must directly own its emulator lifetime (no detached descendants) and configure the known ARM headless route, as in dev.20 `ci/arm64_vm.py` / `ci/boot_profile_vm.py`: `virt,gic-version=3,accel=tcg`, Cortex-A72, headless serial stdio, no network, boot arguments `kira.boot=console`, and the passed raw disk as `virtio-blk-pci,drive=data,disable-legacy=on`. The native runner owns encoding argv paths, including QEMU drive syntax, without a shell. The Java layer does not implement these emulator switches. Disk lease `.kira-disk.lock` is held cooperatively in the canonical disk directory until the child exits, matching the independently developed disk-transfer contract. Stop requests process termination and escalates after a bounded wait; it does not claim a graceful guest filesystem shutdown.
 
 The host direct-child test proves argv, exact serial bytes, separate bounded stderr, disk locking, real exit status and stop; it does not boot QEMU. Android native runner, Android execution and a deployable APK are **unverified**. No earlier package is an input.
+
+## APK application module (packaging refused)
+
+`:apk` declares a real `org.kiraos.forge` application with one local launcher, API 35,
+ARM64 only, no networking permissions, and no placeholder/native code. It compiles
+against the transport and byte-identical KiraFS bootstrap sources from #266
+`1c27eadeb39ddb7c779d0387d96af26d3d8745e8`. It opens KIRA only after verifying the
+bundled seed on first copy; existing writable disks are preserved and are not compared
+to the seed hash. An existing kernel different from the pinned kernel is rejected without
+touching its disk; an explicit upgrade/migration is not implemented.
+
+The ARM64 guest input is the ordinary [GitHub CI artifact](https://github.com/Masuku4129/kira_os_/actions/runs/50638076289/artifacts/17370643190)
+for exact main `160a7d67d82ddb842a3abd6619ce14b12307ff93`. From this folder,
+`python3 verify-guest-artifact.py downloaded.zip` checks the archive SHA, exact three
+members, every byte digest and size, and manifest commit/profile. `--out` optionally
+writes into a new disposable staging folder; it refuses an existing target. GitHub CI
+downloads from that exact artifact ID with read-only Actions credentials and verifies it.
+No downloaded images are committed. The source compile is
+`gradle -p android/forge-app :apk:compileDebugJavaWithJavac` from repository root.
+
+Application assemble/package/install tasks are fail-closed in this branch, including
+with the correct guest archive or a merely present runner file. No unsigned or debug
+placeholder should be distributed. Before unlocking packaging, ship the real
+Android ARM64 Bionic dependency closure, verify all native ELF load segments for 16 KiB
+alignment, prove the runner executes from `nativeLibraryDir` without sockets/guest NICs
+(or implement a separately verified JNI backend), and obtain an authorized stable signer.
+Build Tools 35+: align before signing; verify final alignment with `zipalign -c -P 16 -v 4`
+and check the certificate with `apksigner verify --verbose --print-certs`.
+This draft creates and handles no keys, and does not change the app identity of older APKs.
+A production upgrade must keep this application ID and its authorized signer, with an
+increasing version code; it is not an upgrade of KIRA Terminal 0.4.0.
+
+Installed acceptance is separate on ARM64 Android with both 4 KiB and 16 KiB page sizes:
+record page size, APK SHA and signer, verify no app network grants and a displayless
+offline guest; observe the real boot banner and normal console responses, one guest
+after rotation, disk persistence across stop/restart, and no guest or disk lease
+remaining after complete termination. Source compilation cannot stand in for these checks.

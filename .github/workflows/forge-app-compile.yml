@@ -7,6 +7,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   compile:
     runs-on: ubuntu-24.04
@@ -25,11 +26,37 @@ jobs:
           sdk_root=/usr/local/lib/android/sdk
           sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
           test -x "$sdkmanager"
-          "$sdkmanager" --sdk_root="$sdk_root" 'platforms;android-35' 'build-tools;34.0.0'
+          "$sdkmanager" --sdk_root="$sdk_root" 'platforms;android-35' 'build-tools;34.0.0' 'build-tools;35.0.0'
           test -f "$sdk_root/platforms/android-35/android.jar"
           echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
       - name: Compile Android library only (no APK)
-        run: gradle -p android/forge-app --no-daemon compileDebugJavaWithJavac
+        run: gradle -p android/forge-app --no-daemon :compileDebugJavaWithJavac
+      - name: Compile production application sources (no APK)
+        run: gradle -p android/forge-app --no-daemon :apk:compileDebugJavaWithJavac
+      - name: Verify the pinned dev.20 ARM64 payload (normal GitHub artifact)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: android/forge-app
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/forge-dev20-arm64.zip"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/17370643190/zip" > "$archive"
+          python3 verify-guest-artifact.py "$archive"
+      - name: Confirm final package task refuses missing native runner
+        run: |
+          set -euo pipefail
+          export FORGE_GUEST_ARTIFACT_ZIP="$RUNNER_TEMP/forge-dev20-arm64.zip"
+          unset FORGE_VERIFIED_RUNNER
+          graph="$RUNNER_TEMP/forge-package-debug-graph.log"
+          gradle -p android/forge-app --no-daemon :apk:packageDebug --dry-run >"$graph"
+          grep -F ':apk:checkForgePackagingReadiness SKIPPED' "$graph"
+          report="$RUNNER_TEMP/forge-packaging-readiness.log"
+          if gradle -p android/forge-app --no-daemon :apk:checkForgePackagingReadiness >"$report" 2>&1; then
+            cat "$report"
+            exit 1
+          fi
+          cat "$report"
+          grep -F 'Forge packaging unavailable: verified Android ARM64 runner is missing' "$report"
       - name: Run offline terminal model tests
         working-directory: android/forge-app
         run: |

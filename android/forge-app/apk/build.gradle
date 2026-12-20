@@ -1,0 +1,61 @@
+plugins {
+    id 'com.android.application'
+}
+android {
+    namespace 'org.kiraos.forge'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+    defaultConfig {
+        applicationId 'org.kiraos.forge'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+        ndk { abiFilters 'arm64-v8a' }
+        buildConfigField 'String', 'GUEST_KERNEL_SHA', '"f6dd12096e98cdf5a9c67634ab9b42bd47bdc402e0f36139c5136a3842d8c5c9"'
+        buildConfigField 'String', 'GUEST_DISK_SHA', '"40ffc7fc87a8bb5b5f1353b0f4586b71f802200c8362a301cf8114f132380117"'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+    buildFeatures { buildConfig true }
+    packaging {
+        jniLibs { useLegacyPackaging true }
+    }
+    sourceSets {
+        main.java.srcDir('../../forge-host')
+        main.java.exclude('**/*Test.java')
+    }
+}
+dependencies { implementation project(':') }
+
+def verifyGuestInput = tasks.register('verifyForgeGuestInput', Exec) {
+    def archive = providers.environmentVariable('FORGE_GUEST_ARTIFACT_ZIP')
+    doFirst {
+        if (!archive.isPresent()) {
+            throw new GradleException('Set FORGE_GUEST_ARTIFACT_ZIP to the pinned GitHub CI artifact ZIP')
+        }
+        commandLine 'python3', file('../verify-guest-artifact.py'), file(archive.get())
+    }
+}
+def refusePackaging = tasks.register('checkForgePackagingReadiness') {
+    dependsOn verifyGuestInput
+    doLast {
+        def runner = providers.environmentVariable('FORGE_VERIFIED_RUNNER')
+        if (!runner.isPresent() || !file(runner.get()).isFile()) {
+            throw new GradleException('Forge packaging unavailable: verified Android ARM64 runner is missing')
+        }
+        // File presence cannot establish Android app-context execution, ABI,
+        // dependency closure, or release signing. This draft cannot package.
+        throw new GradleException('Forge packaging unavailable: runner acceptance and authorized release signing are pending')
+    }
+}
+tasks.configureEach {
+    // Gate final artifacts only. AGP's packageDebugResources and
+    // bundleDebugClassesTo* are compilation inputs, not distributable outputs.
+    if (name in ['assemble', 'bundle'] ||
+            name ==~ /(?:package|bundle|assemble|install)(?:Debug|Release)(?:AndroidTest|Bundle|UniversalApk)?/) {
+        dependsOn refusePackaging
+    }
+}
