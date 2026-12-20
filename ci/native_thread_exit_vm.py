@@ -16,11 +16,11 @@ from memory_vm import Guest, PROMPT
 
 FIXTURE = Path(__file__).resolve().parents[1] / "tests/kcc/native/threadexit.c"
 USER = re.compile(rb"\[USER pid ([1-9]\d*)\] native-thread-exit: pid=([1-9]\d*)\r?\n")
-EXIT = re.compile(rb"\[KIRA PROC\] pid ([1-9]\d*) 'local-threadexit' finished, "
+EXIT = re.compile(rb"\[KIRA PROC\] pid ([1-9]\d*) 'local-threxit' finished, "
                   rb"exit code (\d+), address space destroyed \((\d+) pages returned to PMM\)\.\r?\n")
-COMPILED = rb"kcc: ok: threadexit\.c -> threadexit, [1-9]\d* "
-LOCAL = (r"\[LOCAL\] /data/kcc/threadexit запускается по явной команде пользователя "
-         r"как 'local-threadexit' без прав").encode()
+COMPILED = rb"kcc: ok: threxit\.c -> threxit, [1-9]\d* "
+LOCAL = (r"\[LOCAL\] /data/kcc/threxit запускается по явной команде пользователя "
+         r"как 'local-threxit' без прав").encode()
 
 
 def evidence(serial):
@@ -53,8 +53,11 @@ def run(a):
     try:
         shutil.copyfile(a.disk, disk)
         with (a.out / "kfstool.log").open("wb") as kfs:
-            subprocess.run([a.kfstool, str(disk), "put", "/data/kcc/threadexit.c", str(FIXTURE)],
+            subprocess.run([a.kfstool, str(disk), "put", "/data/kcc/threxit.c", str(FIXTURE)],
                            stdout=kfs, stderr=subprocess.STDOUT, check=True, timeout=30)
+        if subprocess.check_output([a.kfstool, str(disk), "cat", "/data/kcc/threxit.c"],
+                                   timeout=30) != FIXTURE.read_bytes():
+            raise RuntimeError("guest disk did not preserve the exact source fixture")
         with (a.out / "serial.log").open("wb") as serial, (a.out / "qemu.log").open("wb") as qlog:
             with subprocess.Popen(boot + common, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=qlog) as process:
@@ -63,9 +66,9 @@ def run(a):
                     g.expect(rb"\[KIRA FS\] KiraFS mounted", 0, 90)
                     g.expect(re.escape(PROMPT), 0)
                     g.command("ai observe")
-                    start = g.command("cc threadexit.c threadexit")
+                    start = g.command("cc threxit.c threxit")
                     g.expect(COMPILED, start, 60)
-                    start = g.command("runlocal threadexit")
+                    start = g.command("runlocal threxit")
                     g.expect(LOCAL, start)
                     g.expect(USER, start, 30)
                     g.expect(EXIT, start, 30)
