@@ -47,6 +47,9 @@ FIXTURES = {
     "monotonic": Fixture("wasi_monotonic_clock",
                          "01dbe3a752cbe4b62d298939e008daf63e1d112ec4263b19c12877391149ddc7",
                          b"wasi: monotonic samples ordered", 0, 3),
+    "seek": Fixture("wasi_console_seek",
+                    "5aa1d8b44820c4a171ebb9e1667581b26ddb5ceb8c52417f35fa68a8922ec432",
+                    b"wasi: console remains writable", 0, 3),
 }
 
 

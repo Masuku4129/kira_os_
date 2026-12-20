@@ -158,6 +158,14 @@ SC = [
                ("status", [r"interrupts: GICv3"]),
                ("wasm /wasm/wtest.wasm", [r"wtest:\ fib\(24\)=46368\ primes<20000=2262\ sort=ad642057dcc4b702\ switch=4148393079\ ops=ba422c8d525a9aea\ sext=269715", r"wasm: finished with code 0"]),
                ("wasm /wasm/ftest.wasm", [r"ftest: mandel inside=662 iters=146978 pi=400921f61616ca3a f32sum=000000004004dfe3 hash=225e25f3d90cf161"]),
+               ("wasm /wasm/wmix0.wasm", [
+                    r"\[USER pid (?P<wmix0_pid>[1-9]\d*)\] wasm: /wasm/wmix0\.wasm - \d+ functions, \d+ imports, memory \d+ KB\r?\n"
+                    r"\[USER pid (?P=wmix0_pid)\] wasm: interpreter mode\r?\n"
+                    r"\[USER pid (?P=wmix0_pid)\] wmix: rec=d5041c4ef1eb0478 ind=0bdc8491374efd99"
+                    r" i64=df263e1ee75e2d7f sw=607fb6e15329d3f1 loop=7ba9ad70769b882d mem=bed6ff5566642000 f64=ea044c2d18dea474\r?\n"
+                    r"\[USER pid (?P=wmix0_pid)\] wasm: finished with code 0 in \d+ ms\r?\n"
+                    r"\[KIRA PROC\] pid (?P=wmix0_pid) 'wasm' finished, exit code 0, address space destroyed"
+                    r" \([1-9]\d* pages returned to PMM\)\.\r?\n"]),
                ("wasm /wasm/wasitest.wasm", [
                     r"write closed stdout rc 8", r"stderr still open rc 0", r"wasi: stdio close lifecycle done",
                     r"\[KIRA PROC\] pid \d+ 'wasm' finished, exit code 3, address space destroyed \([1-9]\d* pages returned to PMM\)"])]),
