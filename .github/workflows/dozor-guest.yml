@@ -1,0 +1,62 @@
+name: Dozor guest diagnostics
+on:
+  pull_request:
+    paths:
+      - userland/dozor.c
+      - ci/dozor_guest.py
+      - .github/workflows/dozor-guest.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  dozor-arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: kira-arm64-image
+          path: dozor-seed
+          run-id: 50638076289
+          github-token: ${{ github.token }}
+      - name: Verify the exact KIRA OS dev.20 seed
+        run: |
+          cd dozor-seed
+          sha256sum -c <<'END'
+          f6dd12096e98cdf5a9c67634ab9b42bd47bdc402e0f36139c5136a3842d8c5c9  kira-arm64.img
+          40ffc7fc87a8bb5b5f1353b0f4586b71f802200c8362a301cf8114f132380117  kira-arm64.disk
+          92f9f16f33a0ebb11bf21b6308fdcaceb132c7df2496210a67664ab8f63f0055  arm64-qemu-manifest.json
+          END
+          python3 ../ci/build_manifest.py verify --profile arm64-qemu --commit 160a7d67d82ddb842a3abd6619ce14b12307ff93
+      - name: Install host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld qemu-system-arm
+      - name: Compile the standalone guest ELF and filesystem tool
+        run: |
+          mkdir -p dozor-results
+          clang --target=aarch64-unknown-none-elf -ffreestanding -fno-builtin -fPIE \
+            -fvisibility=hidden -fno-stack-protector -fno-asynchronous-unwind-tables \
+            -O2 -Wall -Wextra -Werror -c userland/dozor.c -o dozor-results/dozor.o
+          ld.lld -T userland/user_arm64.ld -z max-page-size=4096 -z noseparate-code \
+            -z norelro -o dozor-results/dozor.elf dozor-results/dozor.o
+          readelf -h -l dozor-results/dozor.elf | tee dozor-results/elf.txt
+          sha256sum dozor-results/dozor.elf > dozor-results/sha256.txt
+          cc -O1 -Wall -DKFS_NO_THREADS -I. -Iarch/x86_64 \
+            -o dozor-results/kfstool tools/kfstool.c kfs.c store.c sha256.c
+      - name: Test three real unprivileged executions with cleanup
+        run: |
+          set -o pipefail
+          python3 ci/dozor_guest.py --kernel dozor-seed/kira-arm64.img \
+            --disk dozor-seed/kira-arm64.disk --elf dozor-results/dozor.elf \
+            --kfstool dozor-results/kfstool --out dozor-results | tee dozor-results/summary.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dozor-guest-arm64
+          path: |
+            dozor-results/dozor.elf
+            dozor-results/*.txt
+            dozor-results/*.log
