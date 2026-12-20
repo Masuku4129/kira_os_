@@ -1,4 +1,5 @@
 /* Forge guest preflight and local staging. Not a publisher or installer. */
+#define KIRA_ENTRY_USE_UMAIN_STATUS
 #include "kira.h"
 #include "../immune.h"
 
@@ -84,3 +85,5 @@ int umain(void) {
     say("forge: staged exact bytes privately; not installed\n");
     return 0;
 }
+
+KIRA_ENTRY()
