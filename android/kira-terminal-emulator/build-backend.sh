@@ -49,6 +49,18 @@ PY
 git -C "$work/termux" diff -- scripts/build/toolchain/termux_setup_toolchain_30.sh > "$out/ndk-staging.patch"
 test -s "$out/ndk-staging.patch"
 sha256sum "$toolchain" > "$out/ndk-staging-effective-sha256.txt"
+properties="$work/termux/scripts/properties.sh"
+python3 - "$properties" <<'PY_APP'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+s = p.read_text()
+old = '\nTERMUX_APP__PACKAGE_NAME="com.termux"\n'
+assert s.count(old) == 1, "pinned Termux app selector changed"
+p.write_text(s.replace(old, '\nTERMUX_APP__PACKAGE_NAME="org.kiraos.terminal"\n'))
+PY_APP
+git -C "$work/termux" diff -- scripts/properties.sh > "$out/app-prefix.patch"
+test -s "$out/app-prefix.patch"
 recipe="$work/termux/packages/qemu-system-x86-64-headless/build.sh"
 python3 - "$recipe" <<'PY_MIN'
 from pathlib import Path
@@ -64,7 +76,12 @@ j = s.index(end, i) + len(end)
 flags = ("--disable-stack-protector", "--without-default-features",
          "--enable-tcg", "--disable-kvm", "--enable-fdt=system",
          "--enable-pixman", "--target-list=aarch64-softmmu")
-p.write_text(s[:i] + (" \\" + "\n").join("\t\t" + f for f in flags) + s[j:])
+configured = s[:i] + (" \\" + "\n").join("\t\t" + f for f in flags) + s[j:]
+import re
+configured, changed = re.subn(r'^TERMUX_PKG_DEPENDS="[^"\n]*"$',
+    'TERMUX_PKG_DEPENDS="glib, dtc, libpixman, zlib, libandroid-shmem"', configured, flags=re.M)
+assert changed == 1, "pinned recipe dependency declaration changed"
+p.write_text(configured)
 PY_MIN
 git -C "$work/termux" diff -- packages/qemu-system-x86-64-headless/build.sh > "$out/kira-minimal-qemu.patch"
 test -s "$out/kira-minimal-qemu.patch"
@@ -76,7 +93,7 @@ from pathlib import Path
 exe_debs = sorted(Path("output").glob("qemu-system-aarch64-headless_*_aarch64.deb"))
 if len(exe_debs) != 1:
     raise SystemExit("missing unique target package")
-lib = Path("/data/data/com.termux/files/usr/lib")
+lib = Path("/data/data/org.kiraos.terminal/files/usr/lib")
 # Only public Android NDK runtime names used by this executable configuration.
 platform = {"libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so", "libz.so"}
 seen = {}
@@ -108,12 +125,12 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run(["dpkg-deb", "-x", str(exe_debs[0]), d], check=True)
     exe, = Path(d).rglob("qemu-system-aarch64")
     visit(exe)
-print(json.dumps({"environment": "Termux build prefix only", "objects": seen}, indent=2))
+print(json.dumps({"environment": "custom Android build prefix", "objects": seen}, indent=2))
 PY_ELF
 sudo chown -R 1001:1001 "$work/termux"
 docker run --rm --platform linux/amd64 --mount "type=bind,src=$work/termux,dst=/home/builder/termux-packages" "$image" bash -ec '
   cat "$HOME"/lib/android-ndk-r*/source.properties
-  ./build-package.sh -i -a aarch64 qemu-system-x86-64-headless
+  ./build-package.sh -a aarch64 qemu-system-x86-64-headless
   python3 kira-closure-audit.py > output/kira-closure.json
 ' 2>&1 | tee "$out/build.log"
 mapfile -t packages < <(find "$work/termux/output" -type f -name 'qemu-system-aarch64-headless_*_aarch64.deb')
