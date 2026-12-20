@@ -1,0 +1,14 @@
+plugins {
+    id 'com.android.library' version '8.7.3'
+}
+android {
+    namespace 'org.kiraos.forge'
+    compileSdk 35
+    defaultConfig {
+        minSdk 26
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}
