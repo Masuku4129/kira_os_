@@ -49,8 +49,11 @@ typedef struct { kobj_t* shm; uint64_t va; uint32_t pages; } shm_map_t;
    Процесс завершается, когда уходит последний поток; exit из любого потока (или сбой) завершает все: каждый поток
    замечает флаг dying на выходе из ядра (после системного вызова или прерывания из Ring 3) и уходит сам.
    Пространство уничтожает последний ушедший - когда ни одно ядро его уже не использует. */
+typedef enum { PROC_FREE, PROC_RESERVED, PROC_READY, PROC_RETIRING } proc_phase_t;
+
 typedef struct {
-    int used;
+    proc_phase_t phase;            /* slot membership and ownership under proc_lock */
+    int metadata_current;         /* complete named row for legacy policy accounting */
     uint32_t pid;
     uint64_t root;
     uint64_t entry;
@@ -60,7 +63,7 @@ typedef struct {
     kvr_data_snapshot_t kvr_data;
     kmutex_t kvr_data_lock;      /* independent of mx: copy_to_user may grow user stack */
     uint32_t heap_pages;
-    volatile uint32_t nthreads;
+    uint32_t nthreads;            /* proc_lock; initial reference belongs to creator until admission */
     volatile uint32_t dying;
     int exit_code;
     uint32_t caps;                     /* права (caps.h): задаются при запуске, дальше не меняются */
@@ -80,6 +83,15 @@ static proc_t* procs;          /* таблица выделяется при с�
 static unsigned max_procs;
 static spinlock_t proc_lock = SPINLOCK_INIT;
 static uint32_t next_pid = 1;
+
+/* The exclusive loader or last-thread owner calls this after disposing resources. */
+static void proc_release_slot(proc_t* p) {
+    uint64_t f = spin_lock_irqsave(&proc_lock);
+    p->metadata_current = 0;
+    p->nthreads = 0;
+    p->phase = PROC_FREE;
+    spin_unlock_irqrestore(&proc_lock, f);
+}
 
 extern void enter_user(uint64_t rip, uint64_t rsp);
 extern void enter_user_arg(uint64_t rip, uint64_t rsp, uint64_t arg);
@@ -164,34 +176,42 @@ static int spawn(const char* name, const void* image, size_t len, const char* gr
         return -1;
     }
 
+    char launch_name[sizeof ((proc_t*)0)->name] = {0};
+    unsigned k = 0;
+    while (k + 1 < sizeof launch_name && name[k]) { launch_name[k] = name[k]; k++; }
+    sched_first_stack_t prepared = {0};
+    uint64_t root = 0;
+
     uint64_t f = spin_lock_irqsave(&proc_lock);
     proc_t* p = 0;
-    for (unsigned i = 0; i < max_procs; i++) if (!procs[i].used) { p = &procs[i]; break; }
+    for (unsigned i = 0; i < max_procs; i++) if (procs[i].phase == PROC_FREE) { p = &procs[i]; break; }
     if (!p) { spin_unlock_irqrestore(&proc_lock, f); return -1; }
-    p->used = 1;                       /* занят до конца настройки */
-    p->kvr_data = (kvr_data_snapshot_t){0};
-    p->caps = own_caps ? caps : caps_for_program(name);
-    p->drv = drv;
-    p->cap_denied = 0;
-    {   /* право на чтение файла - до первого потока: программа видит его с первой команды */
-        unsigned i = 0;
-        if (grant) for (; grant[i] && i + 1 < sizeof p->grant; i++) p->grant[i] = grant[i];
-        p->grant[i] = 0;
-        i = 0;
-        if (args) for (; args[i] && i + 1 < sizeof p->args; i++) p->args[i] = args[i];
-        p->args[i] = 0;
-    }
-    uint32_t pid = proc_pid_take(&next_pid); /* под замком: PID не повторяется, приватные IPC не переходят новому процессу */
+    uint32_t pid = proc_pid_take(&next_pid); /* PID is never reused, including after a failed launch. */
     if (!pid) {
-        p->used = 0;
         spin_unlock_irqrestore(&proc_lock, f);
         uart_print("[KIRA PROC] PID space exhausted; refusing process creation rather than reusing an isolation identity.\n");
         return -1;
     }
+    p->pid = pid;
+    p->phase = PROC_RESERVED;
     spin_unlock_irqrestore(&proc_lock, f);
 
-    uint64_t root = vmm_space_create();
-    if (!root) { p->used = 0; return -1; }
+    /* Only the loader may touch an incomplete RESERVED slot. */
+    p->kvr_data = (kvr_data_snapshot_t){0};
+    p->caps = own_caps ? caps : caps_for_program(name);
+    p->drv = drv;
+    p->cap_denied = 0;
+    {
+        unsigned i = 0;
+        if (grant) for (; i + 1 < sizeof p->grant && grant[i]; i++) p->grant[i] = grant[i];
+        p->grant[i] = 0;
+        i = 0;
+        if (args) for (; i + 1 < sizeof p->args && args[i]; i++) p->args[i] = args[i];
+        p->args[i] = 0;
+    }
+
+    root = vmm_space_create();
+    if (!root) goto failed_spawn;
 
     const uint8_t* img = (const uint8_t*)image;
     int ok = 1;
@@ -209,43 +229,40 @@ static int spawn(const char* name, const void* image, size_t len, const char* gr
     if (ok && data_free) ok = map_fresh(root, USER_DATA_VA, VMM_WRITE | VMM_NOEXEC, 0, 0) == 0;
     for (unsigned i = 0; ok && i < USER_STACK_PAGES; i++)
         ok = map_fresh(root, USER_STACK_TOP - (i + 1) * 4096ULL, VMM_WRITE | VMM_NOEXEC, 0, 0) == 0;
-    if (!ok) { vmm_space_destroy(root); p->used = 0; return -1; }
+    if (!ok) goto failed_spawn;
 
     p->root = root;
-    p->heap_pages = 0;
+    __atomic_store_n(&p->heap_pages, 0, __ATOMIC_RELAXED);
     p->entry = info.entry;
-    p->pid = pid;
-    p->nthreads = 1;
-    p->dying = 0;
+    __atomic_store_n(&p->dying, 0, __ATOMIC_RELAXED);
     p->exit_code = 0;
     { kmutex_t z = KMUTEX_INIT; p->mx = z; }
     __builtin_memset(&p->handles, 0, sizeof p->handles);
     p->maps = 0; p->nmaps = 0;
     p->jit_pa = 0; p->jit_n = 0;
     p->shm_next = SHM_VA_BASE;
-    p->syscalls = 0;
+    __atomic_store_n(&p->syscalls, 0, __ATOMIC_RELAXED);
     p->killed_by_mind = 0;
-    char launch_name[sizeof p->name];
-    unsigned k = 0;
-    while (k + 1 < sizeof launch_name && name[k]) { launch_name[k] = name[k]; k++; }
-    launch_name[k] = 0;
-    __builtin_memcpy(p->name, launch_name, k + 1);
-
+    __builtin_memcpy(p->name, launch_name, sizeof launch_name);
     { kmutex_t z = KMUTEX_INIT; p->kvr_data_lock = z; }
-    if (snapshot && kvr_data_move(&p->kvr_data, snapshot) != KVR_DATA_OK) {
-        vmm_space_destroy(root);
-        p->used = 0;
-        return -1;
-    }
-    thread_t* t = sched_create_proc_ex(launch_name, user_entry, p, PRIO_NORMAL, root, p,
-                                       pid, SCHED_WEIGHT_NORMAL, 0);
-    if (!t) {
-        uint8_t* rejected = kvr_data_take(&p->kvr_data);
-        if (rejected) kfree(rejected);
-        vmm_space_destroy(root);
-        p->used = 0;
-        return -1;
-    }
+
+    /* Preserve accounting for a configured launch without publishing readiness. */
+    f = spin_lock_irqsave(&proc_lock);
+    p->nthreads = 1;
+    p->metadata_current = 1;
+    spin_unlock_irqrestore(&proc_lock, f);
+
+    if (snapshot && kvr_data_move(&p->kvr_data, snapshot) != KVR_DATA_OK) goto failed_spawn;
+    if (!sched_prepare_first_stack(&prepared)) goto failed_spawn;
+
+    /* Only here may proc_lock nest sched_lock: no allocation, switch or IPI. */
+    f = spin_lock_irqsave(&proc_lock);
+    p->phase = PROC_READY;
+    sched_first_result_t admitted = sched_commit_first(&prepared, launch_name, user_entry, root, p, pid);
+    if (!admitted.admitted) p->phase = PROC_RESERVED;
+    spin_unlock_irqrestore(&proc_lock, f);
+    if (!admitted.admitted) goto failed_spawn;
+    sched_notify_first(admitted);
 
     /* The first thread may already have exited; use only the launcher's copy. */
     uart_print("[KIRA PROC] pid "); uart_print_dec(pid);
@@ -253,6 +270,16 @@ static int spawn(const char* name, const void* image, size_t len, const char* gr
     uart_print("' started from ELF: Ring 3, own address space, "); uart_print_dec(info.pages);
     uart_print(" page(s) of segments, W^X enforced, stack RW-NX.\n");
     return (int)pid;
+
+failed_spawn:
+    (void)sched_discard_first_stack(&prepared);
+    {
+        uint8_t* rejected = kvr_data_take(&p->kvr_data);
+        if (rejected) kfree(rejected);
+    }
+    if (root) vmm_space_destroy(root);
+    proc_release_slot(p);
+    return -1;
 }
 
 static proc_t* current_proc(void) {
@@ -302,12 +329,15 @@ static void heap_rollback(void* context, uint64_t start, uint32_t pages) {
 static int64_t heap_grow_locked(proc_t* p, uint64_t pages) {
     uint64_t free_kb = pmm_get_free_memory_kb();
     if (heap_restrict >= 2) free_kb /= 2;     /* запас ядра проверяется против половины свободной памяти */
-    int rc = uheap_check(p->heap_pages, pages, free_kb, pmm_get_total_memory_kb());
+    uint32_t heap_pages = __atomic_load_n(&p->heap_pages, __ATOMIC_RELAXED);
+    int rc = uheap_check(heap_pages, pages, free_kb, pmm_get_total_memory_kb());
     if (rc != UHEAP_OK) {
         if (rc == UHEAP_E_QUOTA || rc == UHEAP_E_MEM) life_note("deny-hp", p->name, (int)pages);
         return rc;
     }
-    return uheap_commit(&p->heap_pages, (uint32_t)pages, p, heap_map_page, heap_rollback);
+    int64_t result = uheap_commit(&heap_pages, (uint32_t)pages, p, heap_map_page, heap_rollback);
+    if (result >= 0) __atomic_store_n(&p->heap_pages, heap_pages, __ATOMIC_RELAXED);
+    return result;
 }
 
 /* Окно кода JIT. Ядро не может проверить содержимое байтов, поэтому защита устроена границами: (1) право CAP_JIT есть только у
@@ -430,51 +460,76 @@ void proc_count_syscall(void) {
     if (p) __atomic_add_fetch(&p->syscalls, 1, __ATOMIC_RELAXED);
 }
 
+/* Caller holds proc_lock: identity and thread accounting are coherent.
+   Heap/syscalls are individually atomic telemetry, not a simultaneous sample. */
+static void proc_copy_row_locked(proc_stat_t* row, const proc_t* p) {
+    row->pid = p->pid;
+    __builtin_memcpy(row->name, p->name, sizeof row->name);
+    row->threads = p->nthreads;
+    row->heap_kb = __atomic_load_n(&p->heap_pages, __ATOMIC_RELAXED) * 4;
+    row->syscalls = __atomic_load_n(&p->syscalls, __ATOMIC_RELAXED);
+    row->dying = __atomic_load_n(&p->dying, __ATOMIC_RELAXED);
+}
+
 unsigned proc_stats(proc_stat_t* out, unsigned max) {
     unsigned n = 0;
+    uint64_t f = spin_lock_irqsave(&proc_lock);
     for (unsigned i = 0; i < max_procs && n < max; i++) {
-        proc_t* p = &procs[i];
-        if (!__atomic_load_n(&p->used, __ATOMIC_ACQUIRE)) continue;
-        proc_stat_t* o = &out[n++];
-        o->pid = p->pid;
-        for (unsigned k = 0; k < sizeof o->name; k++) o->name[k] = p->name[k < sizeof p->name ? k : 0];
-        o->name[sizeof o->name - 1] = 0;
-        o->threads = p->nthreads;
-        o->heap_kb = p->heap_pages * 4;
-        o->syscalls = p->syscalls;
-        o->dying = p->dying;
+        const proc_t* p = &procs[i];
+        if (p->metadata_current) proc_copy_row_locked(&out[n++], p);
     }
+    spin_unlock_irqrestore(&proc_lock, f);
     return n;
 }
 
-/* Завершить процесс по номеру (Разум: исчерпание памяти). Потоки уходят сами на выходе из ядра;
-   тот, что крутится без системных вызовов, - по ближайшему прерыванию таймера. */
+/* First reason wins. Publish it before the existing lockless return checks. */
+static void proc_mark_dying_locked(proc_t* p, int code, int killed_by_mind) {
+    if (__atomic_load_n(&p->dying, __ATOMIC_RELAXED)) return;
+    p->exit_code = code;
+    p->killed_by_mind = killed_by_mind;
+    __atomic_store_n(&p->dying, 1, __ATOMIC_RELEASE);
+}
+
+/* Existing trusted in-kernel stop, only of an admitted process. */
 int proc_kill(uint32_t pid) {
+    uint64_t f = spin_lock_irqsave(&proc_lock);
+    proc_t* target = 0;
     for (unsigned i = 0; i < max_procs; i++) {
         proc_t* p = &procs[i];
-        if (!__atomic_load_n(&p->used, __ATOMIC_ACQUIRE) || p->pid != pid) continue;
-        if (!__atomic_exchange_n(&p->dying, 1, __ATOMIC_ACQ_REL)) { p->exit_code = -1; p->killed_by_mind = 1; }
-        sched_wake_proc(p);
-        return 0;
+        if (p->phase != PROC_READY || p->pid != pid) continue;
+        proc_mark_dying_locked(p, -1, 1);
+        target = p;
+        break;
     }
-    return -1;
+    spin_unlock_irqrestore(&proc_lock, f);
+    if (!target) return -1;
+    sched_wake_proc_pid(target, pid);
+    return 0;
 }
 
 uint32_t proc_alive_count(void) {
+    /* Keep the established slot-occupancy accounting, not a READY-only count. */
     uint32_t n = 0;
-    for (unsigned i = 0; i < max_procs; i++) if (procs[i].used) n++;
+    uint64_t f = spin_lock_irqsave(&proc_lock);
+    for (unsigned i = 0; i < max_procs; i++) if (procs[i].phase != PROC_FREE) n++;
+    spin_unlock_irqrestore(&proc_lock, f);
     return n;
 }
 
 void proc_dump(void) {
     uart_print("\n  PID NAME            THREADS\n");
     for (unsigned i = 0; i < max_procs; i++) {
-        if (!procs[i].used) continue;
-        uart_print("  "); uart_print_dec(procs[i].pid);
-        uart_print("   "); uart_print(procs[i].name);
-        unsigned len = 0; while (procs[i].name[len]) len++;
+        proc_stat_t row;
+        uint64_t f = spin_lock_irqsave(&proc_lock);
+        int ready = procs[i].phase == PROC_READY;
+        if (ready) proc_copy_row_locked(&row, &procs[i]);
+        spin_unlock_irqrestore(&proc_lock, f);
+        if (!ready) continue;
+        uart_print("  "); uart_print_dec(row.pid);
+        uart_print("   "); uart_print(row.name);
+        unsigned len = 0; while (row.name[len]) len++;
         for (; len < 16; len++) uart_print(" ");
-        uart_print_dec(procs[i].nthreads); uart_print(procs[i].dying ? " (exiting)\n" : "\n");
+        uart_print_dec(row.threads); uart_print(row.dying ? " (exiting)\n" : "\n");
     }
     uart_print("\n");
 }
@@ -505,19 +560,30 @@ static void teardown(proc_t* p) {
     uart_print_dec(freed); uart_print(" pages returned to PMM).\n");
     if (code < 0) __atomic_add_fetch(&faults_total, 1, __ATOMIC_RELAXED);
     life_note(code >= 0 ? "exit" : "killed", p->name, code);
-    __atomic_store_n(&p->used, 0, __ATOMIC_RELEASE);
+    proc_release_slot(p);
 }
 
 /* Текущий поток процесса уходит. Сначала ядро переходит в своё адресное пространство, потом поток перестаёт
    считаться: последний поток уничтожает пространство, и ни одно ядро не должно в этот момент на нём стоять. */
-static void __attribute__((noreturn)) thread_leave(void) {
+static void __attribute__((noreturn)) thread_leave(int natural_status, int code) {
     cpu_irq_off();
     proc_t* p = current_proc();
     if (!p) sched_exit();
     sched_detach_space();
     __atomic_store_n(&this_cpu()->active_cr3, vmm_kernel_root(), __ATOMIC_SEQ_CST);
     vmm_switch(vmm_kernel_root());
-    if (__atomic_sub_fetch(&p->nthreads, 1, __ATOMIC_ACQ_REL) == 0) teardown(p);
+    uint64_t f = spin_lock_irqsave(&proc_lock);
+    if (p->phase != PROC_READY || !p->nthreads) {
+        spin_unlock_irqrestore(&proc_lock, f);
+        kernel_panic("leaving thread has no live process reference");
+    }
+    int last = --p->nthreads == 0;
+    if (last) {
+        if (natural_status && !__atomic_load_n(&p->dying, __ATOMIC_RELAXED)) p->exit_code = code;
+        p->phase = PROC_RETIRING;
+    }
+    spin_unlock_irqrestore(&proc_lock, f);
+    if (last) teardown(p);
     sched_exit();
 }
 
@@ -525,15 +591,16 @@ static void __attribute__((noreturn)) thread_leave(void) {
 void proc_exit(int code) {
     proc_t* p = current_proc();
     if (!p) sched_exit();
-    if (!__atomic_exchange_n(&p->dying, 1, __ATOMIC_ACQ_REL)) p->exit_code = code;
-    sched_wake_proc(p);
-    thread_leave();
+    uint64_t f = spin_lock_irqsave(&proc_lock);
+    proc_mark_dying_locked(p, code, 0);
+    uint32_t pid = p->pid;
+    spin_unlock_irqrestore(&proc_lock, f);
+    sched_wake_proc_pid(p, pid);
+    thread_leave(0, 0);
 }
 
 void proc_thread_exit(int code) {
-    proc_t* p = current_proc();
-    if (p && __atomic_load_n(&p->nthreads, __ATOMIC_ACQUIRE) == 1 && !p->dying) p->exit_code = code;   /* последний поток - код процесса */
-    thread_leave();
+    thread_leave(1, code);
 }
 
 int proc_dying(void) {
@@ -542,7 +609,7 @@ int proc_dying(void) {
 }
 
 void proc_return_check(void) {
-    if (proc_dying()) thread_leave();
+    if (proc_dying()) thread_leave(0, 0);
 }
 
 // ---- потоки ----
@@ -551,7 +618,7 @@ typedef struct { uint64_t rip, rsp, arg; } uthread_start_t;
 static void user_thread_entry(void* a) {
     uthread_start_t s = *(uthread_start_t*)a;
     kfree(a);
-    if (proc_dying()) thread_leave();
+    if (proc_dying()) thread_leave(0, 0);
     enter_user_arg(s.rip, s.rsp, s.arg);
     for (;;) { }
 }
@@ -568,14 +635,29 @@ int64_t proc_thread_create(uint64_t rip, uint64_t stack_top, uint64_t arg) {
     kmutex_lock(&p->mx);
     /* потоков у программы - сколько вмещает таблица планировщика (она по ядрам и ОЗУ), кроме запаса ядру */
     unsigned cap = sched_thread_capacity(), reserve = cap / 8 < 16 ? 16 : cap / 8;
-    if (p->dying || p->nthreads + reserve >= cap) { kmutex_unlock(&p->mx); kfree(s); return p->dying ? KE_INTR : KE_LIMIT; }
-    __atomic_add_fetch(&p->nthreads, 1, __ATOMIC_ACQ_REL);
+    uint64_t f = spin_lock_irqsave(&proc_lock);
+    int dying = __atomic_load_n(&p->dying, __ATOMIC_RELAXED);
+    if (p->phase != PROC_READY || dying || p->nthreads + reserve >= cap) {
+        spin_unlock_irqrestore(&proc_lock, f);
+        kmutex_unlock(&p->mx);
+        kfree(s);
+        return dying ? KE_INTR : KE_LIMIT;
+    }
+    p->nthreads++;    /* reserve child reference while the caller owns its own reference */
+    spin_unlock_irqrestore(&proc_lock, f);
     const thread_t* me = sched_current();
     uint32_t weight = me && me->weight ? me->weight : SCHED_WEIGHT_NORMAL;
     uint32_t limit = me ? me->limit : 0;
     thread_t* t = sched_create_proc_ex(p->name, user_thread_entry, s, PRIO_NORMAL, p->root, p,
                                        p->pid, weight, limit);
-    if (!t) { __atomic_sub_fetch(&p->nthreads, 1, __ATOMIC_ACQ_REL); kmutex_unlock(&p->mx); kfree(s); return KE_NOMEM; }
+    if (!t) {
+        f = spin_lock_irqsave(&proc_lock);
+        p->nthreads--;    /* creator is still attached, so rollback cannot retire the slot */
+        spin_unlock_irqrestore(&proc_lock, f);
+        kmutex_unlock(&p->mx);
+        kfree(s);
+        return KE_NOMEM;
+    }
     uint32_t tid = t->id;
     kmutex_unlock(&p->mx);
     return tid;
