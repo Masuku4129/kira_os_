@@ -22,6 +22,15 @@ import time
 
 CASE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 MAX_JOBS = 32
+# Only the trusted ARM64 host harness writes this opt-in stdout protocol.
+# Never forward raw output or interpolate paths from a child into live messages.
+ARM64_PROGRESS = re.compile(
+    rb"KIRA_ARM64_RESULT (OK|FAIL) (arm64-[a-z0-9][a-z0-9-]{0,62}) ([0-9]{1,6}\.[0-9])"
+)
+PROGRESS_POLL_SEC = 0.2
+PROGRESS_LINE_LIMIT = 128
+PROGRESS_READ_LIMIT = 65536
+PROGRESS_MAX_RESULTS = 64
 
 
 def load_cases(path):
@@ -89,21 +98,79 @@ def combine_logs(out, result):
                 shutil.copyfileobj(source, stream)
 
 
+def wait_with_arm64_progress(process, timeout, log_path):
+    deadline = time.monotonic() + timeout
+    pending = b""
+    discarding = False
+    seen = set()
+
+    try:
+        stream = log_path.open("rb")
+    except OSError:
+        # Live progress is optional; the child and final archive stay authoritative.
+        return process.wait(timeout=timeout)
+    with stream:
+        def report_available():
+            nonlocal pending, discarding
+            try:
+                chunks = stream.read(PROGRESS_READ_LIMIT).split(b"\n")
+            except OSError:
+                return
+            for index, chunk in enumerate(chunks):
+                complete = index != len(chunks) - 1
+                if not discarding and len(pending) + len(chunk) <= PROGRESS_LINE_LIMIT:
+                    pending += chunk
+                    if complete:
+                        match = ARM64_PROGRESS.fullmatch(pending)
+                        if match and len(seen) < PROGRESS_MAX_RESULTS and match[2] not in seen:
+                            seen.add(match[2])
+                            state = "SUBPASS" if match[1] == b"OK" else "SUBFAIL"
+                            print(f"{state} arm64-platform/{match[2].decode('ascii')} "
+                                  f"({match[3].decode('ascii')}s): "
+                                  "see scenario result.json and serial.log", flush=True)
+                else:
+                    discarding = True
+                    pending = b""
+                if complete:
+                    pending = b""
+                    discarding = False
+
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                report_available()
+                return process.wait(timeout=0)
+            try:
+                code = process.wait(timeout=min(remaining, PROGRESS_POLL_SEC))
+            except subprocess.TimeoutExpired:
+                report_available()
+            else:
+                report_available()
+                return code
+
+
 def run_case(case, out):
     result = case_record(case["name"])
     started = time.monotonic()
     process = None
+    arm64_progress = (case["name"] == "arm64-platform"
+                      and case["argv"][:2] == ["python3", "ci/arm64_vm.py"])
+    env = dict(os.environ, KIRA_COLLECT_ARM64_PROGRESS="1") if arm64_progress else None
     try:
         with (out / result["stdout"]).open("wb") as stdout, (out / result["stderr"]).open("wb") as stderr:
             try:
                 process = subprocess.Popen(case["argv"], stdin=subprocess.DEVNULL,
                                            stdout=stdout, stderr=stderr, shell=False,
-                                           start_new_session=True)
+                                           start_new_session=True, env=env)
             except OSError as exc:
                 result.update(status="start_error", error=str(exc))
             if process is not None:
                 try:
-                    code = process.wait(timeout=case["timeout_sec"])
+                    if arm64_progress:
+                        code = wait_with_arm64_progress(
+                            process, case["timeout_sec"], out / result["stdout"])
+                    else:
+                        code = process.wait(timeout=case["timeout_sec"])
                     result.update(status="passed" if code == 0 else "failed", exit_code=code)
                     if code:
                         result["error"] = f"exit code {code}" if code > 0 else f"signal {-code}"

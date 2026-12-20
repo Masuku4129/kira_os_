@@ -114,6 +114,44 @@
       "timeout_sec": 240
     },
     {
+      "name": "wasi-writable",
+      "argv": [
+        "python3",
+        "ci/wasi_empty_check.py",
+        "guest",
+        "--fixture",
+        "writable",
+        "--arch",
+        "x86",
+        "--image",
+        "kira.iso",
+        "--disk",
+        "kira.disk",
+        "--out",
+        "wasi-writable-ci-out/x86"
+      ],
+      "timeout_sec": 240
+    },
+    {
+      "name": "wasi-fresh",
+      "argv": [
+        "python3",
+        "ci/wasi_empty_check.py",
+        "guest",
+        "--fixture",
+        "fresh",
+        "--arch",
+        "x86",
+        "--image",
+        "kira.iso",
+        "--disk",
+        "kira.disk",
+        "--out",
+        "wasi-fresh-ci-out/x86"
+      ],
+      "timeout_sec": 240
+    },
+    {
       "name": "boot-profile",
       "argv": [
         "python3",

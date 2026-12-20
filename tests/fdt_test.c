@@ -64,6 +64,7 @@ static unsigned build(void) {
           { uint32_t r[] = { 0, 0x10000, 0, 0x20000 }; pcells("reg", r, 4); } end();
       end();
       begin("pcie@10000000"); pstr("compatible", "pci-host-ecam-generic", sizeof "pci-host-ecam-generic");
+        { uint32_t r[] = { 0, 0x10000000, 0, 0x100000 }; pcells("reg", r, 4); }
         { uint32_t m[] = { 0x100, 17, 0x300, 16, 0x200, 17, 0x400, 16 }; pcells("iommu-map", m, 8); }
         p1("linux,pci-domain", 0); p1("iommu-map-mask", 0xFFFFFFFFu);
       end();
@@ -172,6 +173,10 @@ int main(void) {
         be(aperture + 4, 0xFFFF0000u);
         CHECK(fdt_smmuv3_registers(blob, smmu, &a, &s) != 0);
         be(aperture, 0);
+        be(aperture + 4, 0x0FFE0000u); /* SMMU end == ECAM start: disjoint. */
+        CHECK(fdt_pci_smmuv3_route(blob, pci, 0x200, &provider, &sid) == 0 && sid == 0x400);
+        be(aperture + 4, 0x0FFE1000u); /* Only the last page overlaps ECAM. */
+        CHECK(fdt_pci_smmuv3_route(blob, pci, 0x200, &provider, &sid) == -1 && provider == smmu && sid == 0x400);
         be(aperture + 4, 0x09050000);
         CHECK(fdt_pci_smmuv3_route(blob, pci, 0x200, &provider, &sid) == 0 && sid == 0x400);
     }

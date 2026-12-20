@@ -191,6 +191,16 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          name: wasi-writable-host
+          path: wasi-writable-ci-out/host/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wasi-fresh-host
+          path: wasi-fresh-ci-out/host/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
           name: kira-gui-preview
           path: /tmp/kira_gfx/**/*.ppm
           if-no-files-found: warn
@@ -467,6 +477,16 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          name: wasi-writable-arm64
+          path: wasi-writable-ci-out/arm64/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wasi-fresh-arm64
+          path: wasi-fresh-ci-out/arm64/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
           name: boot-profile-arm64
           path: bootprofile-ci-out/arm64/
       - uses: actions/upload-artifact@v4
@@ -597,6 +617,16 @@ jobs:
         with:
           name: wasi-empty-x86
           path: wasi-empty-ci-out/x86/
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.shard == 10
+        with:
+          name: wasi-writable-x86
+          path: wasi-writable-ci-out/x86/
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.shard == 10
+        with:
+          name: wasi-fresh-x86
+          path: wasi-fresh-ci-out/x86/
       - uses: actions/upload-artifact@v4
         if: always() && matrix.shard == 10
         with:

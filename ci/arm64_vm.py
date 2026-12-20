@@ -36,7 +36,8 @@ SC = [
                ("disk", [r"\[системный\]", r"прерываний устройств \(MSI\): [1-9]"]), ("df", [r"KiraFS"]),
                ("write /hello.txt kira-arm64", []), ("cat /hello.txt", [r"kira-arm64"]), ("ls /", [r"hello.txt"]),
                ("ai", [r"предвидение: риск опоздания экрана", r"здоровье \d+"]), ("ai model", [r"обучено на \d+ с"]),
-               ("ai levers", [r"13\. вес окна в фокусе: 6 /4 \(обычно 6\)", r"16\. период тактики: 25 мс", r"21\. предел одного запроса к диску: 256 блоков", r"23\. окно предела доли процессора: 50 тиков", r"смен значений за запуск \d+"]),
+               # Live tuning can select any configured tactical period; its reported default is fixed.
+               ("ai levers", [r"13\. вес окна в фокусе: 6 /4 \(обычно 6\)", r"16\. период тактики: (?:25|40|60|100) мс \(обычно 25\)", r"21\. предел одного запроса к диску: 256 блоков", r"23\. окно предела доли процессора: 50 тиков", r"смен значений за запуск \d+"]),
                ("ai save", [r"опыт записан"]),
                ("ai cap 70", [r"70%"]),
                ("ls /bin", [r"mt", r"ipc"]),
@@ -530,6 +531,10 @@ def run(sc, out):
     res = {"name": sc["name"], "ok": err is None, "error": err, "seconds": round(time.time() - t0, 1)}
     json.dump(res, open(os.path.join(d, "result.json"), "w"), ensure_ascii=False)
     print(("OK  " if res["ok"] else "FAIL"), sc["name"], res["seconds"], "с", err or "", flush=True)
+    # Optional host-only progress for the retaining runner, never guest log text.
+    if os.environ.get("KIRA_COLLECT_ARM64_PROGRESS") == "1":
+        state = "OK" if res["ok"] else "FAIL"
+        print(f"KIRA_ARM64_RESULT {state} {sc['name']} {res['seconds']:.1f}", flush=True)
     return res["ok"]
 
 
