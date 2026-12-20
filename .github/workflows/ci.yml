@@ -431,6 +431,8 @@ jobs:
           python3 ci/virtio_gpu_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out displaymode-ci-out/arm64 --runtime-mode
           python3 ci/virtio_gpu_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out gpu-ci-out/arm64
           bash tests/arm_smmu_vm_test.sh gpu-ci-out/smmu-queue
+      - name: QEMU WASM bulk-memory conformance (ARM64 interpreter)
+        run: python3 ci/wasm_bulk_vm.py --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out wasm-bulk-ci-out/arm64
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -461,6 +463,11 @@ jobs:
         with:
           name: kvr-data-arm64
           path: kvr-data-ci-out/arm64/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wasm-bulk-arm64
+          path: wasm-bulk-ci-out/arm64/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -556,6 +563,9 @@ jobs:
           python3 ci/kvr_deadline_vm.py --arch x86 --image kira.iso --disk kira.disk --out kvr-deadline-ci-out/x86
           python3 ci/kvr_gui_close_vm.py --arch x86 --image kira.iso --disk kira.disk --out kvr-gui-close-ci-out/x86
           python3 ci/kvr_data_vm.py --arch x86 --image kira.iso --disk kira.disk --out kvr-data-ci-out/x86
+      - name: QEMU WASM bulk-memory conformance (x86-64 JIT)
+        if: matrix.shard == 0
+        run: python3 ci/wasm_bulk_vm.py --arch x86 --image kira.iso --disk kira.disk --out wasm-bulk-ci-out/x86
       - name: Persist and recover the desktop/console boot profile
         if: matrix.shard == 0
         run: python3 ci/boot_profile_vm.py --arch x86 --image kira.iso --disk kira.disk --out bootprofile-ci-out/x86
@@ -590,6 +600,11 @@ jobs:
         with:
           name: kvr-data-x86
           path: kvr-data-ci-out/x86/
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.shard == 0
+        with:
+          name: wasm-bulk-x86
+          path: wasm-bulk-ci-out/x86/
       - uses: actions/upload-artifact@v4
         if: always() && matrix.shard == 0
         with:
