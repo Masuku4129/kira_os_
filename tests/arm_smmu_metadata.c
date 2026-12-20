@@ -1,7 +1,7 @@
 /* Host-only adapter for the unchanged QEMU-exported firmware declaration. */
 #include <stdio.h>
 #include <stdlib.h>
-#include "fdt.h"
+#include "arm_smmu_metadata_tuple.h"
 
 #define DTB_LIMIT (2u * 1024u * 1024u)
 
@@ -20,14 +20,13 @@ int main(int argc, char** argv) {
     int ok = 0;
     if (read_ok && size >= 40 && size <= DTB_LIMIT &&
         fdt_tree_valid(fdt, (uint32_t)size) && fdt_total_size(fdt) == size) {
-        const int host = fdt_pci_single_ecam_host(fdt);
-        int provider = -1;
-        uint32_t sid = UINT32_MAX;
-        uint64_t base, bytes;
-        if (host >= 0 && fdt_pci_smmuv3_route(fdt, host, (uint16_t)rid, &provider, &sid) == 0 &&
-            sid == rid && fdt_smmuv3_registers(fdt, provider, &base, &bytes) == 0) {
+        struct metadata_route route;
+        if (metadata_route_read(fdt, (uint16_t)rid, &route) == 0) {
             printf("ARM SMMU metadata only: RID %#lx -> SID %#x, host node %d, provider node %d\n",
-                   rid, (unsigned)sid, host, provider);
+                   rid, (unsigned)route.sid, route.host, route.provider);
+            printf("SMMU route tuple: %016llx %016llx %016llx %016llx %016llx\n",
+                   (unsigned long long)rid, (unsigned long long)route.sid, (unsigned long long)route.phandle,
+                   (unsigned long long)route.base, (unsigned long long)route.bytes);
             ok = 1;
         }
     }
