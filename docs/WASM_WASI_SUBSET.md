@@ -1,6 +1,6 @@
 # WebAssembly and WASI subset in KIRA OS
 
-Scope: dev.9 (`e5f362abf63768193a8fe67d16acd15d11759b9e`), master plan C/C5 and N. This is a map of implemented paths and sampled evidence, not a feature-complete standards or isolation certification.
+Scope: implemented import contract, master plan C/C5 and N. See [version evidence](VERSIONS.md) for merged checkpoints. This is a map of implemented paths and sampled evidence, not a feature-complete standards or isolation certification.
 
 | Surface | Implementation and evidence |
 |---|---|
@@ -16,7 +16,7 @@ The full current **`wasi_snapshot_preview1` import allowlist** (see `userland/wa
 | `fd_write` | Console output on open stdout/stderr (1/2), including multiple iovecs. `wasitest` exercises both streams in host tests. |
 | `fd_close`, `fd_seek`, `fd_fdstat_get` | Standard descriptors 0–2 only; close is per execution, seek on an open stream returns SPIPE, and fdstat reports console metadata. Host `wasitest` exercises the common lifecycle. No general file descriptors. |
 | `clock_time_get` | Monotonic clock only. The existing host test checks nondecreasing samples. |
-| `args_sizes_get`, `args_get`, `environ_sizes_get`, `environ_get` | Always empty argv and environment; successful size queries return zero counts and byte sizes. Existing host test only exercises size queries. The proposed fixture also calls the getters with valid writable guest memory. No support claim for nonempty launch arguments or environment. |
+| `args_sizes_get`, `args_get`, `environ_sizes_get`, `environ_get` | Always empty argv and environment; successful size queries return zero counts and byte sizes. Host `wasitest` exercises size queries; the accepted empty-context fixture also calls both getters with valid writable guest memory. No support claim for nonempty launch arguments or environment. |
 | `proc_exit` | Terminates with a requested guest status; existing host `wasitest` checks status 3. |
 
 Imports such as WASI file opens/reads, sockets, and randomness are outside this allowlist; do not infer general Preview1, Preview2, or Component Model compatibility.
@@ -31,7 +31,7 @@ Observed reference execution: Wasmtime 51.0.0 (official Python package), explici
 
 The identical pinned fixture was run in Work with the optimized GCC host runner from `tests/wasm_host.c`. Both actual x86-64 JIT (768 native bytes) and forced interpreter emitted the exact line and returned code 7. That was a host run, not ARM64 guest evidence.
 
-Reusable commands (no CI workflow is changed here):
+Reusable commands:
 
 ```sh
 gcc -O2 -w -I. -o /tmp/kira-wasm-host tests/wasm_host.c -lm
@@ -49,6 +49,11 @@ SHA-256: `330923f2a499ce325e068abfae3d1188761967816a0d04ba95a16a400b125ed3`.
 The oracle is stdout exactly `wasi: writable stdio\n`, empty stderr, explicit status 0.
 The fixture calls `fd_fdstat_get` for stdout and stderr and checks only the presence of `FD_WRITE` in the base rights. It submits two ciovecs to stdout and verifies the byte count; it also accepts the observed first-ciovec-only short success and completes the second buffer. Neither filetype nor exact rights masks are portable assertions.
 
-Wasmtime 51.0.0, with writable captured stdout/stderr and no preopens, produced the exact oracle. Its initial two-ciovec write in this configuration consumed only the first ciovec; the bounded continuation was needed. The exact module passed in Work with the GCC -O2 KIRA host runner (actual 616-byte x86-64 JIT and forced interpreter), with matching output, empty stderr and status zero. QEMU verification for this fixture is pending.
+Wasmtime 51.0.0, with writable captured stdout/stderr and no preopens, produced the exact oracle. Its initial two-ciovec write in this configuration consumed only the first ciovec; the bounded continuation was needed. The exact module passed in Work with the GCC -O2 KIRA host runner (actual 616-byte x86-64 JIT and forced interpreter), with matching output, empty stderr and status zero. The exact module passed in QEMU on both architectures in [#231](https://github.com/Masuku4129/kira_os_/actions/runs/50610765337), exit 0 with cleanup of 784 pages on x86-64 and 700 on ARM64.
 
-Run the same checker as above with `--fixture writable` on either the `host` or `guest` subcommand, using separate output directories per engine/architecture run. The default remains `empty`. For QEMU, the checker uses a disposable disk, pins the module placed under `/wasm/wasi_writable_stdio.wasm`, and requires the actual engine, exact PID-tagged output, runtime and kernel exit zero, and positive cleanup for that PID. No CI workflow change accompanies this fixture.
+Run the same checker as above with `--fixture writable` on either the `host` or `guest` subcommand, using separate output directories per engine/architecture run. The default remains `empty`. For QEMU, the checker uses a disposable disk, pins the module placed under `/wasm/wasi_writable_stdio.wasm`, and requires the actual engine, exact PID-tagged output, runtime and kernel exit zero, and positive cleanup for that PID.
+
+## Fresh-instance and monotonic-clock acceptance
+
+- `--fixture fresh` starts the same pinned module twice in one guest boot, checks that the two process IDs are distinct, and on each launch requires exact output before and after closing stdout, exit zero and positive cleanup. [Run 50611519193](https://github.com/Masuku4129/kira_os_/actions/runs/50611519193) confirmed two launches in x86-64 and ARM64 QEMU. KIRA console combines the streams; Wasmtime's standalone reference captured them separately.
+- `--fixture monotonic` checks three successful `clock_time_get` calls to the supported monotonic clock and requires nondecreasing unsigned values. Equality is allowed; this does not assert elapsed time, timer resolution, accuracy, realtime-clock support or an absolute value. The pinned module is generated by `tests/wasi_monotonic_clock.py`, SHA-256 `01dbe3a752cbe4b62d298939e008daf63e1d112ec4263b19c12877391149ddc7`. Wasmtime 51.0.0 and both Work host engines produced the exact line and exit zero. The guest CI artifact records the actual engine, result and PID-specific cleanup; a host result must not substitute for either guest.

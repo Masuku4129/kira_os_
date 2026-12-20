@@ -8,6 +8,7 @@ PROBES = {
     "wasi-empty": ["-O2", "-w", "-I.", "tests/wasm_host.c", "-lm"],
     "wasi-writable": ["-O2", "-w", "-I.", "tests/wasm_host.c", "-lm"],
     "wasi-fresh": ["-O2", "-w", "-I.", "tests/wasm_host.c", "-lm"],
+    "wasi-monotonic": ["-O2", "-w", "-I.", "tests/wasm_host.c", "-lm"],
     "kvr-snapshot": [
         "-std=c11",
         "-O1",
@@ -58,7 +59,7 @@ def main():
         build = subprocess.run(["gcc", *PROBES[case], "-o", str(exe)], check=False)
         if build.returncode:
             return build.returncode
-        if case in ("wasi-empty", "wasi-writable", "wasi-fresh"):
+        if case in ("wasi-empty", "wasi-writable", "wasi-fresh", "wasi-monotonic"):
             return subprocess.run([
                 "python3", "ci/wasi_empty_check.py", "host", "--runner", str(exe),
                 "--fixture", case.removeprefix("wasi-"), "--out", f"{case}-ci-out/host"
