@@ -150,6 +150,8 @@ int main(void)
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_OK);
     CHECK(*(uint32_t *)(registers_page + 0x0020u) == 0u);
     CHECK(alloc_calls == 3 && free_calls == 0);
+    CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_BUSY);
+    CHECK(alloc_calls == 3 && free_calls == 0 && map_calls == 1);
     CHECK(smmu.stream_table == dma_pool + 3u * PAGE);
     CHECK(smmu.stream_table_physical == next_physical + 3u * PAGE);
     CHECK(smmu.cmdq == dma_pool + 7u * PAGE);
@@ -183,6 +185,8 @@ int main(void)
     CHECK(kira_smmu_v3_disable(&smmu, &p) == KIRA_SMMU_OK && !smmu.cmdq_failed);
     stall_cmd = 0;
     CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_OK && smmu.enabled && seen_sync == 1);
+    CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_BUSY);
+    CHECK(smmu.enabled && alloc_calls == 3 && free_calls == 0 && map_calls == 1);
     for (unsigned i = 0; i < 520; i++)
         CHECK(kira_smmu_v3_sync(&smmu, &p) == KIRA_SMMU_OK);
     CHECK(seen_sync == 521 && wrong_cmd == 0 && smmu.cmdq_producer == 9);
@@ -190,6 +194,8 @@ int main(void)
     CHECK(kira_smmu_v3_sync(&smmu, &p) == KIRA_SMMU_HARDWARE_ERROR && smmu.cmdq_failed);
     CHECK(kira_smmu_v3_sync(&smmu, &p) == KIRA_SMMU_HARDWARE_ERROR && free_calls == 0);
     CHECK(kira_smmu_v3_disable(&smmu, &p) == KIRA_SMMU_OK && !smmu.enabled);
+    CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_BUSY);
+    CHECK(!smmu.enabled && alloc_calls == 3 && free_calls == 0 && map_calls == 1);
     puts("arm_smmu: command ACK, ring wrap, stalled/error refusal and confirmed disable (PASS)");
 
     reset_test_platform();
