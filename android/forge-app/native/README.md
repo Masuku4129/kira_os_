@@ -11,4 +11,4 @@ python3 android/forge-app/tests/forge_runner_test.py
 bash android/forge-app/native/build_runner.sh "$ANDROID_HOME/ndk/27.2.12479018" /tmp/libkira_runner.so
 ```
 
-The host test replaces the absent QEMU with a disposable child solely to verify exact argv, byte forwarding, exit and same-PID ownership. The build pins Linux NDK r27c and API 26, and checks ELF architecture, PIE type and Bionic interpreter. Neither test runs the Android emulator backend or produces an APK.
+The host test replaces the absent QEMU with a disposable child solely to verify exact argv, byte forwarding, exit and same-PID ownership. The build pins Linux NDK r27c and API 26, adds the recommended 16 KiB linker options, and requires every PT_LOAD to be aligned (at least 0x4000) and file/address congruent, in addition to checking AArch64, PIE and the Bionic interpreter. Neither test runs the Android emulator backend or produces an APK.
