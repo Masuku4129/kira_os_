@@ -482,6 +482,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          name: wasm-growth-arm64
+          path: wasm-growth-ci-out/arm64/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
           name: wasi-empty-arm64
           path: wasi-empty-ci-out/arm64/
       - uses: actions/upload-artifact@v4
@@ -632,6 +637,11 @@ jobs:
         with:
           name: wasm-bulk-x86
           path: wasm-bulk-ci-out/x86/
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.shard == 10
+        with:
+          name: wasm-growth-x86
+          path: wasm-growth-ci-out/x86/
       - uses: actions/upload-artifact@v4
         if: always() && matrix.shard == 10
         with:

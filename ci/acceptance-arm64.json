@@ -97,6 +97,24 @@
       "timeout_sec": 240
     },
     {
+      "name": "wasm-growth",
+      "argv": [
+        "python3",
+        "ci/wasm_bulk_vm.py",
+        "--fixture",
+        "grow",
+        "--arch",
+        "arm64",
+        "--image",
+        "kira-arm64.img",
+        "--disk",
+        "kira-arm64.disk",
+        "--out",
+        "wasm-growth-ci-out/arm64"
+      ],
+      "timeout_sec": 240
+    },
+    {
       "name": "wasi-empty",
       "argv": [
         "python3",

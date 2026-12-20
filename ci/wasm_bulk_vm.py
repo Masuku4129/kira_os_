@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Check one fixed, valid WASM bulk-memory module in a real QEMU guest.
+"""Check pinned WASM bulk-memory or declared-limit growth in a real QEMU guest.
 
-Both architectures must execute the exact host-conformance fixture from
-tests/wasm_gen.py. No production image is modified. The JSON result, fixture
+Both architectures must execute the exact chosen host-conformance fixture. No production image is modified. The JSON result, fixture
 and separate serial/QEMU logs remain in the output directory.
 """
 import argparse
@@ -26,6 +25,10 @@ ENGINE = {
     "arm64": rb"wasm: interpreter mode\r?\n",
 }
 PAYLOAD = (b"ABABCDEF", b"CDEFGHGH", b"12!!!!78")
+GROW_MODULE = "/wasm/wgrow-declared.wasm"
+# Both disk artifacts in CI 50620067734 had these exact 772 module bytes.
+GROW_SHA256 = "3b3c372d0ad9dcbd91334d4db7e24eae101d0f86eb4322c7c9af05c7e5dcbed1"
+GROW_PAYLOAD = (b"wgrow: successful growth, exact limit refusal and preserved data",)
 # The payload must be contiguous and consist of entire lines.
 USER = rb"\[USER pid %d\] "
 FINISH = rb"wasm: finished with code 0 in \d+ ms\r?\n"
@@ -45,11 +48,11 @@ def install(kfstool, disk, out):
     return digest
 
 
-def exercise(g, result, arch):
+def exercise(g, result, arch, module=MODULE, lines=PAYLOAD):
     g.expect(rb"\[KIRA FS\] KiraFS mounted", 0, 90)
     g.expect(re.escape(PROMPT), 0)
     g.command("ai observe")
-    start = g.command(f"wasm {MODULE}")
+    start = g.command(f"wasm {module}")
     spawned = g.expect(SPAWN, start)
     pid = int(spawned[1])
     user = USER % pid
@@ -59,7 +62,7 @@ def exercise(g, result, arch):
     first = start + spawned.end() + engine.end()
     prefix = b"[USER pid %d] " % pid
     result["engine"] = engine[0].strip(b"\r\n").removeprefix(prefix).decode("ascii")
-    result_pattern = rb"\A" + b"".join(user + re.escape(line) + rb"\r?\n" for line in PAYLOAD)
+    result_pattern = rb"\A" + b"".join(user + re.escape(line) + rb"\r?\n" for line in lines)
     payload = g.expect(result_pattern, first)
     end = first + payload.end()
     finish = g.expect(rb"\A" + user + FINISH, end)
@@ -73,6 +76,15 @@ def exercise(g, result, arch):
     result.update(pid=pid, exit_code=0, pages_returned=int(cleanup[1]),
                   payload="".join(line.removeprefix(prefix).decode("ascii") + "\n"
                                   for line in payload[0].splitlines()))
+
+
+def read_growth(kfstool, disk, out):
+    contents = subprocess.check_output([kfstool, disk, "cat", GROW_MODULE])
+    digest = hashlib.sha256(contents).hexdigest()
+    if digest != GROW_SHA256:
+        raise RuntimeError(f"prepackaged growth fixture checksum changed: {digest}")
+    (out / Path(GROW_MODULE).name).write_bytes(contents)
+    return digest
 
 
 def qemu_args(a, disk):
@@ -94,12 +106,15 @@ def run(a):
         with tempfile.TemporaryDirectory(prefix="wasm-bulk-", dir=a.out) as temp:
             disk = Path(temp) / "work.disk"
             shutil.copyfile(a.disk, disk)
-            result["module_sha256"] = install(a.kfstool, disk, a.out)
+            growth = a.fixture == "grow"
+            read_module = read_growth if growth else install
+            result["module_sha256"] = read_module(a.kfstool, disk, a.out)
             with (a.out / "serial.log").open("wb") as serial, (a.out / "qemu.log").open("wb") as qlog:
                 with subprocess.Popen(qemu_args(a, disk), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=qlog) as process:
                     try:
-                        exercise(Guest(process, serial), result, a.arch)
+                        exercise(Guest(process, serial), result, a.arch,
+                                 GROW_MODULE if growth else MODULE, GROW_PAYLOAD if growth else PAYLOAD)
                     finally:
                         if process.poll() is None:
                             process.terminate()
@@ -112,12 +127,13 @@ def run(a):
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         result["error"] = str(error)
     (a.out / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    print(f"{a.arch} WASM bulk-memory: " + json.dumps(result))
+    print(f"{a.arch} WASM {'growth' if a.fixture == 'grow' else 'bulk-memory'}: " + json.dumps(result))
     return 0 if result["ok"] else 1
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--fixture", choices=("bulk", "grow"), default="bulk")
     p.add_argument("--arch", choices=tuple(ENGINE), required=True)
     p.add_argument("--image", type=Path, required=True, help="x86 ISO or ARM64 kernel image")
     p.add_argument("--disk", type=Path, required=True, help="Built KiraFS disk (copied before use)")
