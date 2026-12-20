@@ -11,24 +11,47 @@ import subprocess
 import sys
 import tempfile
 
+from typing import NamedTuple
+
 from memory_vm import Guest, PROMPT, _EXIT_STATUS
 from wasm_bulk_vm import ENGINE, ROOT, SPAWN, USER, qemu_args
 
-MODULE = "/wasm/wasi_empty_context.wasm"
-DIGEST = "5e7338cf2e2a4037d67fe86443b1a63350ea8ce711f358584cbbdde3e1a241f6"
-PAYLOAD = b"wasi: empty argv and environ"
-FINISH = rb"wasm: finished with code 7 in \d+ ms\r?\n"
+
+class Fixture(NamedTuple):
+    stem: str
+    digest: str
+    payload: bytes
+    status: int
+    imports: int
+
+    @property
+    def module(self):
+        return f"/wasm/{self.stem}.wasm"
+
+    @property
+    def finish(self):
+        return rb"wasm: finished with code %d in \d+ ms\r?\n" % self.status
 
 
-def fixture(out):
-    path = out / Path(MODULE).name
-    subprocess.run([sys.executable, ROOT / "tests/wasi_empty_context.py", path], check=True)
-    if hashlib.sha256(path.read_bytes()).hexdigest() != DIGEST:
-        raise RuntimeError("empty WASI fixture checksum changed")
+FIXTURES = {
+    "empty": Fixture("wasi_empty_context",
+                     "5e7338cf2e2a4037d67fe86443b1a63350ea8ce711f358584cbbdde3e1a241f6",
+                     b"wasi: empty argv and environ", 7, 6),
+    "writable": Fixture("wasi_writable_stdio",
+                        "330923f2a499ce325e068abfae3d1188761967816a0d04ba95a16a400b125ed3",
+                        b"wasi: writable stdio", 0, 3),
+}
+
+
+def fixture(out, spec=FIXTURES["empty"]):
+    path = out / Path(spec.module).name
+    subprocess.run([sys.executable, ROOT / "tests" / f"{spec.stem}.py", path], check=True)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != spec.digest:
+        raise RuntimeError(f"{spec.stem} fixture checksum changed")
     return path
 
 
-def host_mode(a, path, result):
+def host_mode(a, path, result, spec=FIXTURES["empty"]):
     result["engines"] = {}
     for arch in ("x86", "arm64"):  # arm64-style forced interp, on the host CPU
         env = os.environ.copy()
@@ -39,50 +62,50 @@ def host_mode(a, path, result):
         mode = "jit" if arch == "x86" else "interpreter"
         (a.out / f"{mode}.stdout").write_bytes(p.stdout)
         (a.out / f"{mode}.stderr").write_bytes(p.stderr)
-        exact = (rb"wasm: " + re.escape(os.fsencode(path)) + rb" - 1 functions, 6 imports, memory 64 KB\n"
-                 + b"(" + ENGINE[arch] + b")" + re.escape(PAYLOAD) + rb"\n" + FINISH)
+        exact = (rb"wasm: " + re.escape(os.fsencode(path)) + (rb" - 1 functions, %d imports, memory 64 KB\n" % spec.imports)
+                 + b"(" + ENGINE[arch] + b")" + re.escape(spec.payload) + rb"\n" + spec.finish)
         match = re.fullmatch(exact, p.stdout)
-        if p.returncode != 7 or not match or p.stderr:
+        if p.returncode != spec.status or not match or p.stderr:
             raise RuntimeError(f"host {mode}: unexpected transcript or status {p.returncode}")
         result["engines"][mode] = match[1].strip().decode("ascii")
 
 
-def guest_exercise(g, arch, result):
+def guest_exercise(g, arch, result, spec=FIXTURES["empty"]):
     g.expect(rb"\[KIRA FS\] KiraFS mounted", 0, 90)
     g.expect(re.escape(PROMPT), 0)
     g.command("ai observe")
-    start = g.command(f"wasm {MODULE}")
+    start = g.command(f"wasm {spec.module}")
     spawned = g.expect(SPAWN, start)
     pid = int(spawned[1])
     scan = start + spawned.end()
     user = USER % pid
     engine = g.expect(rb"\n" + user + b"(" + ENGINE[arch] + b")", scan)
     pos = scan + engine.end()
-    output = g.expect(rb"\A" + user + re.escape(PAYLOAD) + rb"\r?\n", pos)
+    output = g.expect(rb"\A" + user + re.escape(spec.payload) + rb"\r?\n", pos)
     pos += output.end()
-    finish = g.expect(rb"\A" + user + FINISH, pos)
+    finish = g.expect(rb"\A" + user + spec.finish, pos)
     pos += finish.end()
-    cleanup = g.expect((_EXIT_STATUS % 7).replace(rb"(\d+)", str(pid).encode(), 1)
+    cleanup = g.expect((_EXIT_STATUS % spec.status).replace(rb"(\d+)", str(pid).encode(), 1)
                        + rb"\.\r?\n", pos)
     trace = g.data[start:pos + cleanup.end()]
     if b"wasm: stopped:" in trace or re.search(ENGINE["arm64" if arch == "x86" else "x86"], trace):
         raise RuntimeError("guest trapped or selected unexpected engine")
-    result.update(engine=engine[1].strip().decode("ascii"), pid=pid, exit_code=7,
-                  pages_returned=int(cleanup[1]), payload=PAYLOAD.decode("ascii") + "\n")
+    result.update(engine=engine[1].strip().decode("ascii"), pid=pid, exit_code=spec.status,
+                  pages_returned=int(cleanup[1]), payload=spec.payload.decode("ascii") + "\n")
 
 
-def guest_mode(a, path, result):
+def guest_mode(a, path, result, spec=FIXTURES["empty"]):
     with tempfile.TemporaryDirectory(prefix="wasi-empty-", dir=a.out) as temp:
         disk = Path(temp) / "work.disk"
         shutil.copyfile(a.disk, disk)
-        subprocess.run([a.kfstool, disk, "put", MODULE, path], check=True)
-        if subprocess.check_output([a.kfstool, disk, "cat", MODULE]) != path.read_bytes():
+        subprocess.run([a.kfstool, disk, "put", spec.module, path], check=True)
+        if subprocess.check_output([a.kfstool, disk, "cat", spec.module]) != path.read_bytes():
             raise RuntimeError("guest disk did not preserve the exact fixture")
         with (a.out / "serial.log").open("wb") as serial, (a.out / "qemu.log").open("wb") as qlog:
             with subprocess.Popen(qemu_args(a, disk), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=qlog) as process:
                 try:
-                    guest_exercise(Guest(process, serial), a.arch, result)
+                    guest_exercise(Guest(process, serial), a.arch, result, spec)
                 finally:
                     if process.poll() is None:
                         process.terminate()
@@ -104,6 +127,7 @@ def main():
     guest.add_argument("--disk", type=Path, required=True)
     guest.add_argument("--kfstool", type=Path, default=ROOT / "tools/kfstool")
     for mode in host, guest:
+        mode.add_argument("--fixture", choices=tuple(FIXTURES), default="empty")
         mode.add_argument("--out", type=Path, required=True)
     a = parser.parse_args()
     a.out = a.out.resolve()
@@ -112,9 +136,10 @@ def main():
     if a.mode == "guest":
         result["arch"] = a.arch
     try:
-        path = fixture(a.out)
-        result["module_sha256"] = DIGEST
-        (host_mode if a.mode == "host" else guest_mode)(a, path, result)
+        spec = FIXTURES[a.fixture]
+        path = fixture(a.out, spec)
+        result["module_sha256"] = spec.digest
+        (host_mode if a.mode == "host" else guest_mode)(a, path, result, spec)
         result["ok"] = True
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         result["error"] = str(error)
