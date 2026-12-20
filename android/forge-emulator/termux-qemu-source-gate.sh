@@ -49,14 +49,74 @@ PY
 git -C "$work/termux" diff -- scripts/build/toolchain/termux_setup_toolchain_30.sh > "$out/ndk-staging.patch"
 test -s "$out/ndk-staging.patch"
 sha256sum "$toolchain" > "$out/ndk-staging-effective-sha256.txt"
+recipe="$work/termux/packages/qemu-system-x86-64-headless/build.sh"
+python3 - "$recipe" <<'PY_MIN'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+s = p.read_text()
+start = "\t\t--disable-stack-protector \\"
+end = '\t\t--target-list="$QEMU_TARGETS"'
+if s.count(start) != 1 or s.count(end) != 1:
+    raise SystemExit("pinned QEMU configure block changed")
+i = s.index(start)
+j = s.index(end, i) + len(end)
+flags = ("--disable-stack-protector", "--without-default-features",
+         "--enable-tcg", "--disable-kvm", "--enable-fdt=system",
+         "--enable-pixman", "--target-list=aarch64-softmmu")
+p.write_text(s[:i] + (" \\" + "\n").join("\t\t" + f for f in flags) + s[j:])
+PY_MIN
+git -C "$work/termux" diff -- packages/qemu-system-x86-64-headless/build.sh > "$out/forge-minimal-qemu.patch"
+test -s "$out/forge-minimal-qemu.patch"
+tar -tf "$work/qemu.tar.xz" | grep '^qemu-11.1.4/pc-bios/' > "$out/upstream-firmware-inventory.txt"
+cat > "$work/termux/forge-closure-audit.py" <<'PY_ELF'
+import hashlib, json, os, re, subprocess, tempfile
+from pathlib import Path
+
+exe_debs = sorted(Path("output").glob("qemu-system-aarch64-headless_*_aarch64.deb"))
+if len(exe_debs) != 1:
+    raise SystemExit("missing unique target package")
+lib = Path("/data/data/com.termux/files/usr/lib")
+# Only public Android NDK runtime names used by this executable configuration.
+platform = {"libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so", "libz.so"}
+seen = {}
+def visit(path):
+    if path.name in seen:
+        return
+    elf = subprocess.check_output(["readelf", "-W", "-h", "-l", "-d", str(path)], text=True)
+    if not re.search(r"Machine:\s+AArch64", elf):
+        raise SystemExit(f"non-AArch64 dependency: {path.name}")
+    alignments = [int(l.split()[-1], 16) for l in elf.splitlines() if l.strip().startswith("LOAD ")]
+    if not alignments or min(alignments) < 16384:
+        raise SystemExit(f"16 KiB ELF load alignment missing: {path.name}")
+    needed = re.findall(r"\(NEEDED\).*?\[([^]]+)\]", elf)
+    runpath = re.findall(r"\((?:RUNPATH|RPATH)\).*?\[([^]]+)\]", elf)
+    seen[path.name] = {"sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                       "needed": needed, "search_paths": runpath, "load_alignment": alignments}
+    for name in needed:
+        if name not in platform:
+            if Path(name).name != name:
+                raise SystemExit(f"unexpected DT_NEEDED path: {name}")
+            dep = lib / name
+            if not dep.is_file():
+                raise SystemExit(f"unresolved Termux dependency: {name}")
+            visit(dep)
+with tempfile.TemporaryDirectory() as d:
+    subprocess.run(["dpkg-deb", "-x", str(exe_debs[0]), d], check=True)
+    exe, = Path(d).rglob("qemu-system-aarch64")
+    visit(exe)
+print(json.dumps({"environment": "Termux build prefix only", "objects": seen}, indent=2))
+PY_ELF
 sudo chown -R 1001:1001 "$work/termux"
 docker run --rm --platform linux/amd64 --mount "type=bind,src=$work/termux,dst=/home/builder/termux-packages" "$image" bash -ec '
   cat "$HOME"/lib/android-ndk-r*/source.properties
   ./build-package.sh -i -a aarch64 qemu-system-x86-64-headless
+  python3 forge-closure-audit.py > output/forge-closure.json
 ' 2>&1 | tee "$out/build.log"
 mapfile -t packages < <(find "$work/termux/output" -type f -name 'qemu-system-aarch64-headless_*_aarch64.deb')
 test "${#packages[@]}" -eq 1
 dpkg-deb -I "${packages[0]}" > "$out/package.txt"
+cp "$work/termux/output/forge-closure.json" "$out/"
 dpkg-deb -x "${packages[0]}" "$work/pkg"
 mapfile -t binaries < <(find "$work/pkg" -type f -name qemu-system-aarch64)
 test "${#binaries[@]}" -eq 1
