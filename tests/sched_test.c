@@ -180,6 +180,29 @@ static void test_prepared_proc(void) {
         puts("scheduler first commit: private stack, ordinary peer, refusal ownership and exact reclaim PASS");
 }
 
+static void test_pid_wake(void) {
+    const thread_t* boot = sched_current();
+    const uint32_t live_pid = 4061;
+    void* owner = (void*)boot;
+    thread_t* sleeper = sched_create_proc_ex("wake-current", dummy, 0, PRIO_NORMAL, 0x1000, owner,
+                                           live_pid, SCHED_WEIGHT_NORMAL, 0);
+    CHECK(sleeper);
+    if (!sleeper) return;
+    sched_sleep_ticks(2);
+    CHECK(sched_current() == sleeper);
+    sched_sleep_ticks(10);
+    CHECK(sleeper->state == THREAD_SLEEPING);
+    sched_wake_proc_pid(owner, live_pid - 1);
+    CHECK(sleeper->state == THREAD_SLEEPING && sleeper->sleep_index != UINT32_MAX);
+    sched_wake_proc_pid(owner, live_pid);
+    CHECK(sleeper->state == THREAD_READY && sleeper->sleep_index == UINT32_MAX);
+    tick();
+    CHECK(sched_current() == sleeper);
+    if (sched_current() == sleeper) exit_test_current();
+    tick();
+    CHECK(sched_current() == boot && sched_reap() == 1);
+}
+
 int main(void) {
     setvbuf(stdout, 0, _IONBF, 0);
     (void)find;
@@ -188,6 +211,7 @@ int main(void) {
     thread_info_t info[256];
     CHECK(sched_snapshot(info, sched_thread_capacity()) == 2);   // core + idle
     test_prepared_proc();
+    test_pid_wake();
 
     /* The timed-wait path shares the heap with ordinary sleep. Explicit wake
        must remove an indefinite entry; a later finite wait may expire normally. */
