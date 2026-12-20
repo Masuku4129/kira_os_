@@ -1,0 +1,27 @@
+name: Forge Android QEMU source gate
+
+on:
+  push:
+    branches: [forge/android-qemu-source-gate]
+    paths:
+      - 'android/forge-emulator/**'
+      - '.github/workflows/forge-android-qemu.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  termux-android-aarch64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash android/forge-emulator/termux-qemu-source-gate.sh out/forge-qemu
+      - name: Publish audit only (no executable or APK)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: forge-android-qemu-audit
+          path: out/forge-qemu/
