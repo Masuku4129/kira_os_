@@ -27,4 +27,17 @@ Run `python3 tests/wasi_empty_context.py /tmp/wasi_empty_context.wasm`. The curr
 
 Observed reference execution: Wasmtime 51.0.0 (official Python package), explicitly empty argv/environment, no preopens, produced the expected line and status 7. Node v24.24.0's Preview1 binding succeeded on both zero-size queries but returned 28 (INVAL) on `args_get(16, 20)`; the module then exited 1 without output. This cross-engine difference is recorded as observed behavior, without assigning fault or universal compatibility. The fixture does not test values written to unused vector storage.
 
-This stand-alone change does not add CI jobs. KIRA host JIT/interpreter execution and real x86-64/ARM64 guest results for this specific fixture are pending. Guest acceptance should require a pinned identical module, the respective actual engine marker, exact same-PID stdout, runtime and kernel status 7, and positive same-PID PMM cleanup. Physical hardware is not covered.
+## KIRA runners
+
+The identical pinned fixture was run in Work with the optimized GCC host runner from `tests/wasm_host.c`. Both actual x86-64 JIT (768 native bytes) and forced interpreter emitted the exact line and returned code 7. That was a host run, not ARM64 guest evidence.
+
+Reusable commands (no CI workflow is changed here):
+
+```sh
+gcc -O2 -w -I. -o /tmp/kira-wasm-host tests/wasm_host.c -lm
+python3 ci/wasi_empty_check.py host --runner /tmp/kira-wasm-host --out wasi-empty/host
+python3 ci/wasi_empty_check.py guest --arch x86 --image kira.iso --disk kira.disk --out wasi-empty/x86
+python3 ci/wasi_empty_check.py guest --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out wasi-empty/arm64
+```
+
+QEMU checks pin the same module, require the actual engine marker, exact same-PID stdout, runtime and kernel status 7, and positive same-PID PMM cleanup. Real QEMU results for this fixture and physical hardware results are pending.
