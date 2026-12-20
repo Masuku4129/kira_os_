@@ -10,6 +10,8 @@ int  prog_run(const char* name);        /* pid (>0) или отрицатель�
 void prog_request(const char* name);
 /* Queue a launch with an exact grant file and internal runtime arguments; -1 if not queued. */
 int prog_request_file_args(const char* name, const char* file, const char* args);
+/* Trusted console launch: one operator-selected /data file, no guest pathname. */
+int prog_request_wasm_data(const char* module, const char* data_path);
 int  prog_run_args(const char* name, const char* args);   /* запуск с аргументами (run имя аргументы) */
 void prog_request_file(const char* name, const char* file);   /* программа с правом читать файл file */    /* из любого потока: запуск будет выполнен в prog_poll */
 int  prog_run_local(const char* file);  /* runlocal: /data/kcc/<файл> как local-<имя> без прав (явная команда пользователя) */

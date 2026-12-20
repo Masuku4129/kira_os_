@@ -14,6 +14,10 @@ static u8* g_arena; static u64 g_used;
 static void* k_heap_grow(u64 pages) { if (!g_arena) g_arena = calloc(64u << 20, 1); if (g_used + pages * 4096 > (64u << 20)) return 0; void* p = g_arena + g_used; g_used += pages * 4096; return p; }
 static i64 k_grant_name(char* b, u64 cap) { snprintf(b, cap, "%s", g_path); return (i64)strlen(b); }
 static i64 k_grant_size(void) { return g_len; }
+/* Existing host tests boot the module without an operator data selection. */
+static i64 k_kvr_data_size(void) { return -100; }
+static i64 k_kvr_data_read(void* buf, u64 len, u64 off) { (void)buf; (void)len; (void)off; return -100; }
+static i64 k_kvr_data_close(void) { return -100; }
 /* This harness launches the existing unlimited mode (empty process args). */
 static i64 k_args(char* b, u64 cap) { if (!cap) return -10; b[0] = 0; return 0; }
 static i64 k_grant_read(void* b, u64 len, u64 off) { if ((long)off >= g_len) return 0; if ((long)(off + len) > g_len) len = (u64)(g_len - (long)off); memcpy(b, g_data + off, len); return (i64)len; }

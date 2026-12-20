@@ -115,6 +115,14 @@ int prog_request_file_args(const char* n, const char* f, const char* a) {
     ++timed_requests;
     return timed_busy ? -1 : 0;
 }
+static unsigned data_requests;
+static char selected_module[128], selected_data[128];
+int prog_request_wasm_data(const char* module, const char* data) {
+    ++data_requests;
+    snprintf(selected_module, sizeof selected_module, "%s", module);
+    snprintf(selected_data, sizeof selected_data, "%s", data);
+    return 0;
+}
 void prog_request_file(const char* n, const char* f) { (void)n; (void)f; }
 void life_print(void) {}
 void display_print_info(void) { emit("[FB] info\n"); }
@@ -370,6 +378,11 @@ int main(void) {
     reset(); feed("wasm-timeout 300 /wasm/app.wasm\n");
     CHECK(timed_requests == 2 && has("launch queue busy"));
     timed_busy = 0;
+    reset(); feed("wasm-data /wasm/read.wasm /data/sample.txt\n");
+    CHECK(data_requests == 1 && !strcmp(selected_module, "/wasm/read.wasm") &&
+          !strcmp(selected_data, "/data/sample.txt"));
+    reset(); feed("wasm-data /wasm/read.wasm\n");
+    CHECK(data_requests == 1 && has("usage: wasm-data"));
     /* каждая команда и каждый псевдоним из help находятся в таблице и выполняются (опасные тесты, останавливающие систему, пропускаются) */
     {
         static char helptext[16384];

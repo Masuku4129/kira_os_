@@ -20,7 +20,7 @@
 #define NAME_MAX (KFS_NAME_MAX + 1)
 
 static char pending[NAME_MAX];
-static char pending_file[128], pending_args[128];
+static char pending_file[128], pending_args[128], pending_data[KVR_DATA_PATH_MAX];
 static volatile int pending_set;
 static spinlock_t prog_lock = SPINLOCK_INIT;
 
@@ -56,12 +56,16 @@ static int admit(const char* name) {
     return 1;
 }
 
-static int prog_run_ex(const char* name, const char* grant, const char* args);
-int prog_run(const char* name) { return prog_run_ex(name, 0, 0); }
-int prog_run_args(const char* name, const char* args) { return prog_run_ex(name, 0, args && *args ? args : 0); }
+static int prog_run_ex(const char* name, const char* grant, const char* args, const char* data_path);
+int prog_run(const char* name) { return prog_run_ex(name, 0, 0, NULL); }
+int prog_run_args(const char* name, const char* args) { return prog_run_ex(name, 0, args && *args ? args : 0, NULL); }
 static int local_launch_signed(const char* path, const char* name, uint8_t* image, size_t size);
 
-static int prog_run_ex(const char* name, const char* grant, const char* args) {
+static int64_t snapshot_read(void* path, void* bytes, size_t cap) {
+    return kfs_read((const char*)path, 0, bytes, cap);
+}
+
+static int prog_run_ex(const char* name, const char* grant, const char* args, const char* data_path) {
     if (!kfs_mounted()) { uart_print("[PROG] нет файловой системы\n"); return -1; }
     if (!name_ok(name)) { uart_print("[PROG] недопустимое имя программы\n"); return -1; }
     if (!admit(name)) return -4;
@@ -83,7 +87,7 @@ static int prog_run_ex(const char* name, const char* grant, const char* args) {
     uint8_t digest[32];
     sha256(image, (size_t)st.size, digest);
     trust_verdict_t t = trust_check(PROG_MANIFEST, PROG_MANIFEST_COUNT, name, digest);
-    if (t == TRUST_UNKNOWN) {
+    if (t == TRUST_UNKNOWN && !data_path) {
         /* Не из манифеста, но с подписью издателя в /bin/ИМЯ.sig: запускается, как runlocal, без прав. Подмена программы из манифеста (TAMPERED) сюда не попадает. */
         int missing = 0;
         int se = kdrv_app_sig_check(path, image, (size_t)st.size, &missing);
@@ -109,7 +113,20 @@ static int prog_run_ex(const char* name, const char* grant, const char* args) {
     }
     immune_register_self(digest);
     (void)fsrv_sandbox(name);                                              /* песочница /data/<имя> создаётся только для доверенной программы */
-    int pid = proc_spawn_elf_ex(name, image, (size_t)st.size, grant, args);
+    int pid;
+    if (data_path) {
+        kvr_data_snapshot_t snapshot = {0};
+        const int rc = kvr_data_capture(&snapshot, kmalloc, kfree, snapshot_read, (void*)data_path);
+        if (rc != KVR_DATA_OK) {
+            kfree(image);
+            uart_print(rc == KVR_DATA_TOO_LARGE ? "wasm-data: input exceeds 16384 bytes\n" :
+                       "wasm-data: selected input unavailable\n");
+            return -1;
+        }
+        pid = proc_spawn_wasm_data(image, (size_t)st.size, grant, &snapshot);
+    } else {
+        pid = proc_spawn_elf_ex(name, image, (size_t)st.size, grant, args);
+    }
     immune_phagocytose(image, (size_t)st.size);                            /* копия в буфере больше не нужна */
     kfree(image);
     if (pid < 0) return -3;
@@ -201,7 +218,7 @@ int prog_run_local_image(const char* file, uint8_t* image, size_t size) {
     return local_launch(path, name, image, size);
 }
 
-int prog_request_file_args(const char* name, const char* file, const char* args) {
+static int queue_file_args(const char* name, const char* file, const char* args, const char* data_path) {
     if (!name_ok(name)) return -1;
     int queued = -1;
     uint64_t f = spin_lock_irqsave(&prog_lock);
@@ -216,6 +233,9 @@ int prog_request_file_args(const char* name, const char* file, const char* args)
         if (args) for (; args[i] && i + 1 < sizeof pending_args; i++) pending_args[i] = args[i];
         if (!args || !args[i]) {
             pending_args[i] = 0;
+            i = 0;
+            if (data_path) for (; data_path[i] && i + 1 < sizeof pending_data; ++i) pending_data[i] = data_path[i];
+            pending_data[i] = 0;
             pending_set = 1;
             queued = 0;
         }
@@ -223,12 +243,21 @@ int prog_request_file_args(const char* name, const char* file, const char* args)
     spin_unlock_irqrestore(&prog_lock, f);
     return queued;
 }
+int prog_request_file_args(const char* name, const char* file, const char* args) {
+    return queue_file_args(name, file, args, NULL);
+}
+int prog_request_wasm_data(const char* module, const char* data_path) {
+    if (!module || module[0] != '/' || !kvr_data_path_ok(data_path)) return -1;
+    unsigned n = 0; while (n < sizeof pending_file && module[n]) ++n;
+    if (n < 2 || n == sizeof pending_file) return -1;
+    return queue_file_args("wasm", module, NULL, data_path);
+}
 void prog_request_file(const char* name, const char* file) { (void)prog_request_file_args(name, file, 0); }
 void prog_request(const char* name) { prog_request_file(name, 0); }
 
 void prog_poll(void) {
     if (!pending_set) return;
-    char name[NAME_MAX], file[128], args[128];
+    char name[NAME_MAX], file[128], args[128], data[KVR_DATA_PATH_MAX];
     uint64_t f = spin_lock_irqsave(&prog_lock);
     unsigned i = 0;
     while (pending[i]) { name[i] = pending[i]; i++; }
@@ -237,9 +266,11 @@ void prog_poll(void) {
     file[i] = 0;
     for (i = 0; pending_args[i]; i++) args[i] = pending_args[i];
     args[i] = 0;
+    for (i = 0; pending_data[i]; i++) data[i] = pending_data[i];
+    data[i] = 0;
     pending_set = 0;
     spin_unlock_irqrestore(&prog_lock, f);
-    (void)prog_run_ex(name, file[0] ? file : 0, args[0] ? args : 0);
+    (void)prog_run_ex(name, file[0] ? file : 0, args[0] ? args : 0, data[0] ? data : 0);
 }
 
 /* Список /bin: имена собираются в буфер из кучи (сколько программ - столько записей), затем проверяется каждая. */

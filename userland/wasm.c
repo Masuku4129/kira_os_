@@ -126,7 +126,7 @@ static void deadline_sleep(u64 ticks) {
 }
 
 /* ---------- модуль ---------- */
-typedef struct { u8 np, nr; u8 p[32]; } ftype_t;
+typedef struct { u8 np, nr, result_type; u8 p[32]; } ftype_t;
 typedef struct { u32 type; int import; u32 imp_id; const u8* code; const u8* end; u32 nlocals, centry, maxh; } func_t;
 static ftype_t* types; static u32 ntypes;
 static func_t* funcs; static u32 nfuncs, nimports;
@@ -137,10 +137,12 @@ static u32 entry = ~0u;
 static const u8* mod; static u32 modlen;
 
 enum { IMP_WRITE, IMP_SLEEP, IMP_TICKS, IMP_EXIT, IMP_GFX_CREATE, IMP_GFX_PRESENT, IMP_GFX_EVENT,
+       IMP_DATA_SIZE, IMP_DATA_READ, IMP_DATA_CLOSE,
        IMP_WASI_FIRST,                                                        /* с этого номера - модуль wasi_snapshot_preview1 */
        IMP_W_FD_WRITE = IMP_WASI_FIRST, IMP_W_PROC_EXIT, IMP_W_CLOCK_TIME_GET, IMP_W_ARGS_SIZES_GET, IMP_W_ARGS_GET,
        IMP_W_ENVIRON_SIZES_GET, IMP_W_ENVIRON_GET, IMP_W_FD_CLOSE, IMP_W_FD_SEEK, IMP_W_FD_FDSTAT_GET, IMP_N };
 static const char* const imp_names[IMP_N] = { "write", "sleep", "ticks", "exit", "gfx_create", "gfx_present", "gfx_event",
+    "data_size", "data_read", "data_close",
     "fd_write", "proc_exit", "clock_time_get", "args_sizes_get", "args_get", "environ_sizes_get", "environ_get", "fd_close", "fd_seek", "fd_fdstat_get" };
 
 static u32 leb_u(const u8** p, const u8* end) {
@@ -188,6 +190,11 @@ static int import_signature_valid(u32 id, const ftype_t* t) {
     case IMP_GFX_CREATE: return t->np == 2 && t->nr == 1 && t->p[0] == i32t && t->p[1] == i32t;
     case IMP_GFX_PRESENT: return t->np == 1 && t->nr <= 1 && t->p[0] == i32t;                 /* kw_gfx_present возвращает int (0) */
     case IMP_GFX_EVENT: return t->np == 1 && t->nr == 1 && t->p[0] == i32t;
+    case IMP_DATA_SIZE: case IMP_DATA_CLOSE:
+        return t->np == 0 && t->nr == 1 && t->result_type == i32t;
+    case IMP_DATA_READ:
+        return t->np == 3 && t->nr == 1 && t->result_type == i32t &&
+               t->p[0] == i32t && t->p[1] == i32t && t->p[2] == i32t;
     case IMP_W_FD_WRITE: return t->np == 4 && t->nr == 1 && t->p[0] == i32t && t->p[1] == i32t && t->p[2] == i32t && t->p[3] == i32t;
     case IMP_W_PROC_EXIT: return t->np == 1 && t->nr == 0 && t->p[0] == i32t;
     case IMP_W_CLOCK_TIME_GET: return t->np == 3 && t->nr == 1 && t->p[0] == i32t && t->p[1] == i64t && t->p[2] == i32t;
@@ -640,7 +647,9 @@ static int load(void) {
                 u32 np = leb_u(&s, se); if (np > 32) { trap("too many params"); return -1; }
                 t->np = (u8)np; for (u32 k = 0; k < np; k++) t->p[k] = *s++;
                 u32 nr = leb_u(&s, se); if (nr > 1) { trap("multi-value results not supported"); return -1; }
-                t->nr = (u8)nr; for (u32 k = 0; k < nr; k++) s++;
+                t->nr = (u8)nr;
+                if (nr && s >= se) { trap("missing function result type"); return -1; }
+                t->result_type = nr ? *s++ : 0;
             }
         } else if (id == 2) {                                     /* импорт */
             u32 n = leb_u(&s, se);
@@ -652,10 +661,12 @@ static int load(void) {
                     u32 ti = leb_u(&s, se);
                     int found = -1;
                     for (int k = 0; k < IMP_N; k++) {
-                        int mod_ok = k < IMP_WASI_FIRST ? (name_is(mn, ml, "kira") || name_is(mn, ml, "env")) : name_is(mn, ml, "wasi_snapshot_preview1");
+                        int mod_ok = k < IMP_WASI_FIRST
+                            ? (name_is(mn, ml, "kira") || (k < IMP_DATA_SIZE && name_is(mn, ml, "env")))
+                            : name_is(mn, ml, "wasi_snapshot_preview1");
                         if (mod_ok && name_is(nn, nl, imp_names[k])) found = k;
                     }
-                    if (found < 0) { trap("unknown import (module kira: write, sleep, ticks, exit, gfx_create, gfx_present, gfx_event; wasi_snapshot_preview1: fd_write, proc_exit, clock_time_get, args_*, environ_*, fd_close, fd_seek, fd_fdstat_get)"); return -1; }
+                    if (found < 0) { trap("unknown import (module kira: write, sleep, ticks, exit, gfx_create, gfx_present, gfx_event, data_size, data_read, data_close; wasi_snapshot_preview1: fd_write, proc_exit, clock_time_get, args_*, environ_*, fd_close, fd_seek, fd_fdstat_get)"); return -1; }
                     if (ti >= ntypes) { trap("import function type index out of range"); return -1; }
                     if (!import_signature_valid((u32)found, &types[ti])) { trap("import has an incompatible KIRA host ABI signature"); return -1; }
                     if (nfuncs == MAXF) { trap("too many functions"); return -1; }
@@ -855,6 +866,13 @@ static u64* host_call(u32 id, const ftype_t* t, u64* s) {
         int got = k_gfx_event(&e);
         if (got > 0) { st32(mem + p, e.type); st32(mem + p + 4, e.a); st32(mem + p + 8, e.b); st32(mem + p + 12, e.c); }
         r = (u64)(i64)got;
+    }
+    else if (id == IMP_DATA_SIZE) r = (u64)k_kvr_data_size();
+    else if (id == IMP_DATA_CLOSE) r = (u64)k_kvr_data_close();
+    else if (id == IMP_DATA_READ) {
+        const u32 at = (u32)a[0], count = (u32)a[1];
+        if ((u64)at + count > lim) r = (u64)(i64)-101;
+        else r = (u64)k_kvr_data_read(count ? mem + at : (void*)0, count, (u32)a[2]);
     }
     else if (id >= IMP_WASI_FIRST) r = wasi_call(id, a, lim);
     if (deadline_ns && deadline_expired(k_clock_ns())) return s;
