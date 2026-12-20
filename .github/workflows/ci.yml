@@ -522,6 +522,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          name: forge-guest-arm64
+          path: forge-guest-out/arm64/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
           name: boot-profile-arm64
           path: bootprofile-ci-out/arm64/
       - uses: actions/upload-artifact@v4
@@ -687,6 +692,11 @@ jobs:
         with:
           name: wasi-seek-x86
           path: wasi-seek-ci-out/x86/
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.shard == 10
+        with:
+          name: forge-guest-x86
+          path: forge-guest-out/x86/
       - uses: actions/upload-artifact@v4
         if: always() && matrix.shard == 10
         with:

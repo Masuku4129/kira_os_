@@ -305,6 +305,22 @@
         "acceptance-x86/native-peer-evidence"
       ],
       "timeout_sec": 270
+    },
+    {
+      "name": "forge-guest",
+      "argv": [
+        "python3",
+        "ci/forge_guest_vm.py",
+        "--arch",
+        "x86",
+        "--image",
+        "kira.iso",
+        "--disk",
+        "kira.disk",
+        "--out",
+        "forge-guest-out/x86"
+      ],
+      "timeout_sec": 240
     }
   ]
 }

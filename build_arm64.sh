@@ -46,6 +46,9 @@ $CC $UCFLAGS -I. -c elf.c -o build-arm64/kcc_kelf.o
 $CC $UCFLAGS -I. -c sha256.c -o build-arm64/kcc_ksha256.o
 ld.lld -T userland/user_arm64.ld -z max-page-size=4096 -z noseparate-code -z norelro -o build-arm64/kcc.elf build-arm64/kcc_main.o build-arm64/kcc_mbj_build.o build-arm64/kcc_mbj_core.o build-arm64/kcc_kelf.o build-arm64/kcc_ksha256.o $KCC_OBJ build-arm64/ukccrt.o build-arm64/ukcc_libc_min.o
 UELF="$UELF build-arm64/kcc.elf"
+$CC $UCFLAGS -I. -c userland/forge.c -o build-arm64/u_forge.o
+ld.lld -T userland/user_arm64.ld -z max-page-size=4096 -z noseparate-code -z norelro -o build-arm64/forge.elf build-arm64/u_forge.o build-arm64/kcc_ksha256.o build-arm64/ukcc_libc_min.o
+UELF="$UELF build-arm64/forge.elf"
 # drvget (см. build_clang.sh): TLS-клиент, kcc и запись пакетов в /drv в одной программе EL0
 $CC $KCFLAGS -I. -Iuserland -Iuserland/kccrt -c userland/drvget.c -o build-arm64/dg_main.o
 $CC $UCFLAGS -I. -c userland/drvget_core.c -o build-arm64/dg_core.o

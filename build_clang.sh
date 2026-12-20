@@ -72,6 +72,9 @@ $CC $UCFLAGS -nostdlibinc -I. -Iuserland/kccrt -c mind_build_core.c -o userland/
 $CC $UCFLAGS -I. -c elf.c -o userland/u_elf.o
 ld.lld $ULINK -o userland/kcc.elf userland/kcc.o userland/u_mbj_build.o userland/u_mbj_core.o userland/u_elf.o userland/u_sha256.o $KCC_OBJ userland/u_kccrt.o userland/u_libc_min.o
 UELF="$UELF userland/kcc.elf"
+$CC $UCFLAGS -I. -c userland/forge.c -o userland/forge.o
+ld.lld $ULINK -o userland/forge.elf userland/forge.o userland/u_sha256.o userland/u_libc_min.o
+UELF="$UELF userland/forge.elf"
 # drvget: установка драйверов из исходников на устройстве (TLS-клиент + kcc встроены в программу; запись в /drv - FS_OP_DRV_*, только drvget)
 $CC $UCFLAGS -nostdlibinc -I. -Iuserland -Iuserland/kccrt -c userland/drvget.c -o userland/drvget.o
 $CC $UCFLAGS -I. -c userland/drvget_core.c -o userland/u_drvget_core.o

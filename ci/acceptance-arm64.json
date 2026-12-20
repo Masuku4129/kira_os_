@@ -339,6 +339,22 @@
         "acceptance-arm64/native-peer-evidence"
       ],
       "timeout_sec": 270
+    },
+    {
+      "name": "forge-guest",
+      "argv": [
+        "python3",
+        "ci/forge_guest_vm.py",
+        "--arch",
+        "arm64",
+        "--image",
+        "kira-arm64.img",
+        "--disk",
+        "kira-arm64.disk",
+        "--out",
+        "forge-guest-out/arm64"
+      ],
+      "timeout_sec": 240
     }
   ]
 }
