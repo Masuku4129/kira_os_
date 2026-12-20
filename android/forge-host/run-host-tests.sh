@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 d=$(mktemp -d)
 trap 'rm -rf -- "$d"' EXIT
-mkdir "$d/private"
+mkdir "$d/private" "$d/bootstrap"
 ${CC:-cc} -O1 -Wall -DKFS_NO_THREADS -I. -Iarch/x86_64 \
     -o "$d/kfstool" tools/kfstool.c kfs.c store.c sha256.c
 for i in old new; do
@@ -13,7 +13,9 @@ for i in old new; do
     "$d/kfstool" "$d/$i.disk" put /data/test.txt "$d/$i.txt" >/dev/null
 done
 mkdir "$d/classes"
-javac --release 11 -d "$d/classes" android/forge-host/KiraDiskTransfer.java android/forge-host/KiraDiskTransferTest.java
+javac --release 11 -d "$d/classes" android/forge-host/*.java
+java -cp "$d/classes" dev.kira.forge.storage.KiraGuestBootstrapTest \
+    "$d/old.disk" "$d/new.disk" "$d/bootstrap"
 java -cp "$d/classes" dev.kira.forge.storage.KiraDiskTransferTest \
     "$d/old.disk" "$d/new.disk" "$d/private"
 cp "$d/private/kira-arm64.disk" "$d/readback.disk"
