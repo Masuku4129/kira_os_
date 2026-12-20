@@ -18,6 +18,7 @@ struct kira_smmu_platform {
 };
 
 struct kira_smmu {
+    const struct kira_smmu_platform *owner_platform;
     volatile uint8_t *registers;
     uint64_t physical_base;
     uint32_t idr0;
@@ -63,7 +64,9 @@ enum kira_smmu_result {
 
 /* Initial prepare requires zero-initialized storage and externally serialized
    lifecycle operations. Already-owned allocations, including after disable,
-   cause BUSY without MMIO or allocation; use enable to restart. */
+   cause BUSY without MMIO or allocation; use enable to restart. The exact
+   platform descriptor must stay alive and immutable throughout ownership,
+   including after disable. Other descriptors are not valid for this object. */
 int kira_smmu_v3_prepare(struct kira_smmu *smmu, uint64_t physical_base,
                          const struct kira_smmu_platform *platform);
 int kira_smmu_v3_enable(struct kira_smmu *smmu,

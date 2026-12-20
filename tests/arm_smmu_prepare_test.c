@@ -9,6 +9,7 @@
 
 static _Alignas(PAGE) uint8_t registers_page[2u * PAGE];
 static _Alignas(PAGE) uint8_t dma_pool[12u * PAGE];
+static unsigned read_barrier_calls, write_barrier_calls;
 static unsigned alloc_calls, free_calls, clean_calls, map_calls;
 static unsigned fail_alloc_at, misalign_alloc_at;
 static size_t freed_pages, pool_used;
@@ -21,6 +22,7 @@ static int deny_seen;
 static void test_sync_controller(void *context)
 {
     (void)context;
+    ++read_barrier_calls;
     if (!ack_control) return;
     uint32_t *ack = (uint32_t *)(registers_page + 0x24);
     const uint32_t *control = (const uint32_t *)(registers_page + 0x20);
@@ -41,7 +43,7 @@ static void test_sync_controller(void *context)
     *cons = (*cons + 1u) & 0x1ffu;
 }
 
-static void test_write_barrier(void *context) { (void)context; }
+static void test_write_barrier(void *context) { (void)context; ++write_barrier_calls; }
 
 static volatile void *test_map_mmio(void *context, uint64_t physical, size_t length)
 {
@@ -188,6 +190,24 @@ int main(void)
     CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_OK && smmu.enabled && seen_sync == 1);
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_BUSY);
     CHECK(smmu.enabled && alloc_calls == 3 && free_calls == 0 && map_calls == 1);
+    {
+        const struct kira_smmu_platform other = platform();
+        uint8_t state_before[sizeof smmu], regs_before[sizeof registers_page];
+        const unsigned sync_before = seen_sync, clean_before = clean_calls;
+        const unsigned read_before = read_barrier_calls, write_before = write_barrier_calls;
+        memcpy(state_before, &smmu, sizeof smmu);
+        memcpy(regs_before, registers_page, sizeof registers_page);
+        CHECK(smmu.owner_platform == &p);
+        CHECK(kira_smmu_v3_enable(&smmu, &other) == KIRA_SMMU_INVALID);
+        CHECK(kira_smmu_v3_sync(&smmu, &other) == KIRA_SMMU_INVALID);
+        CHECK(kira_smmu_v3_set_deny(&smmu, &other, 13, 1) == KIRA_SMMU_INVALID);
+        CHECK(kira_smmu_v3_disable(&smmu, &other) == KIRA_SMMU_INVALID);
+        CHECK(!memcmp(state_before, &smmu, sizeof smmu));
+        CHECK(!memcmp(regs_before, registers_page, sizeof registers_page));
+        CHECK(seen_sync == sync_before && clean_calls == clean_before);
+        CHECK(read_barrier_calls == read_before && write_barrier_calls == write_before);
+        CHECK(alloc_calls == 3 && free_calls == 0 && map_calls == 1);
+    }
     for (unsigned i = 0; i < 520; i++)
         CHECK(kira_smmu_v3_sync(&smmu, &p) == KIRA_SMMU_OK);
     CHECK(seen_sync == 521 && wrong_cmd == 0 && smmu.cmdq_producer == 9);
@@ -291,6 +311,7 @@ int main(void)
     p = platform();
     fail_alloc_at = 2;
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_MEMORY_FAILED);
+    CHECK(!smmu.owner_platform);
     CHECK(alloc_calls == 2 && free_calls == 1 && freed_pages == 7u);
     CHECK(smmu.stream_table == 0 && smmu.stream_table_physical == 0);
 
@@ -299,6 +320,7 @@ int main(void)
     p = platform();
     fail_alloc_at = 3;
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_MEMORY_FAILED);
+    CHECK(!smmu.owner_platform);
     CHECK(alloc_calls == 3 && free_calls == 2 && freed_pages == 8u);
     CHECK(smmu.cmdq == 0 && smmu.stream_table == 0);
 
@@ -307,6 +329,7 @@ int main(void)
     p = platform();
     misalign_alloc_at = 1;
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_MEMORY_FAILED);
+    CHECK(!smmu.owner_platform);
     CHECK(alloc_calls == 1 && free_calls == 1 && freed_pages == 7u);
     CHECK(smmu.stream_table == 0);
 
