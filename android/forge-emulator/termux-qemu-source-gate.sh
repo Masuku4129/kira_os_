@@ -23,6 +23,32 @@ printf '%s  %s\n' "$qemu_hash" "$work/qemu.tar.xz" | sha256sum -c
 for notice in COPYING COPYING.LIB; do
   tar -xOf "$work/qemu.tar.xz" "qemu-11.1.4/$notice" > "$out/QEMU-$notice"
 done
+toolchain="$work/termux/scripts/build/toolchain/termux_setup_toolchain_30.sh"
+sha256sum "$toolchain" > "$out/ndk-staging-upstream-sha256.txt"
+python3 - "$toolchain" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+s = p.read_text()
+start = '\tif ! mountpoint -q "${TERMUX_STANDALONE_TOOLCHAIN}"; then\n\t\tfuse-overlayfs '
+if s.count(start) != 1:
+    raise SystemExit('pinned NDK 30 FUSE block not found exactly once')
+i = s.index(start)
+end = '\n\tfi\n'
+j = s.index(end, i) + len(end)
+old = s[i:j]
+if 'lowerdir="${NDK}/toolchains/llvm/prebuilt/linux-x86_64"' not in old:
+    raise SystemExit('pinned NDK lower directory differs')
+new = '''\t# Storage-only change: use a private copy rather than a FUSE mount.
+\tif [ ! -f "${TERMUX_STANDALONE_TOOLCHAIN}/.termux-standalone-toolchain" ]; then
+\t\tcp -a --reflink=auto "${NDK}/toolchains/llvm/prebuilt/linux-x86_64/." "${TERMUX_STANDALONE_TOOLCHAIN}/"
+\tfi
+'''
+p.write_text(s[:i] + new + s[j:])
+PY
+git -C "$work/termux" diff -- scripts/build/toolchain/termux_setup_toolchain_30.sh > "$out/ndk-staging.patch"
+test -s "$out/ndk-staging.patch"
+sha256sum "$toolchain" > "$out/ndk-staging-effective-sha256.txt"
 sudo chown -R 1001:1001 "$work/termux"
 docker run --rm --platform linux/amd64 --mount "type=bind,src=$work/termux,dst=/home/builder/termux-packages" "$image" bash -ec '
   cat "$HOME"/lib/android-ndk-r*/source.properties
