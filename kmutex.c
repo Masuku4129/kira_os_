@@ -1,7 +1,7 @@
 #include "kmutex.h"
 #include "sched.h"
 
-extern void kernel_panic(const char* reason) __attribute__((noreturn));
+#include "kernel.h"
 
 static char early_owner;      // владелец до запуска планировщика (одно ядро, потоков ещё нет)
 
@@ -23,7 +23,13 @@ void kmutex_lock(kmutex_t* m) {
     }
     if (m->owner == t) {
         spin_unlock_irqrestore(&m->lk, f);
+#if defined(__x86_64__) && !defined(KIRA_HOST_TEST)
+        const uintptr_t caller_pc =
+            (uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0));
+        kernel_panic_at("kmutex: recursive lock (deadlock)", caller_pc);
+#else
         kernel_panic("kmutex: recursive lock (deadlock)");
+#endif
     }
     t->wait_next = 0;
     if (m->tail) m->tail->wait_next = t; else m->head = t;

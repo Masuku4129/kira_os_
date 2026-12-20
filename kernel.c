@@ -53,7 +53,7 @@
 
 #define SELF_CHECK_PERIOD_S 5
 
-void kernel_panic(const char* reason) {
+__attribute__((noinline)) void kernel_panic_at(const char* reason, uintptr_t caller_pc) {
     __asm__ volatile ("cli");
     smp_halt_others();  // остальные ядра встают (второе паникующее ядро встанет молча)
     spin_bust_locks();  // замок мог держать упавший код: аварийный вывод не должен на нём зависнуть
@@ -61,7 +61,7 @@ void kernel_panic(const char* reason) {
     uart_print("\n[KIRA KERNEL PANIC] ");
     uart_print(reason);
     uart_print("\n[KIRA KERNEL PANIC] called from ");
-    uart_print_hex((uint64_t)(uintptr_t)__builtin_return_address(0));
+    uart_print_hex((uint64_t)caller_pc);
     uart_print("\n");
     uart_flush_all();        // накопленное в построчных буферах всех ядер
     display_panic_flush();   // то же самое - на экран (если он есть)
@@ -70,6 +70,9 @@ void kernel_panic(const char* reason) {
     }
 }
 
+void kernel_panic(const char* reason) {
+    kernel_panic_at(reason, (uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0)));
+}
 
 /* Метки времени файлов на флешках: местное время по RTC (FAT хранит местное время, как Windows и Android). */
 static void fat_clock(uint16_t* date, uint16_t* time) {
