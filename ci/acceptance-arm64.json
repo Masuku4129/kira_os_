@@ -17,6 +17,14 @@
       "timeout_sec": 360
     },
     {
+      "name": "smmu-paused-pci-metadata",
+      "argv": [
+        "python3",
+        "tests/arm_smmu_metadata.py"
+      ],
+      "timeout_sec": 95
+    },
+    {
       "name": "kvr-instances",
       "argv": [
         "python3",
