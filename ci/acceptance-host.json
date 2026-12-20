@@ -24,6 +24,15 @@
       "timeout_sec": 120
     },
     {
+      "name": "wasi-writable",
+      "argv": [
+        "python3",
+        "ci/acceptance_host_probe.py",
+        "wasi-writable"
+      ],
+      "timeout_sec": 120
+    },
+    {
       "name": "kvr-snapshot",
       "argv": [
         "python3",
