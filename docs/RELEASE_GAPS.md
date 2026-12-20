@@ -13,7 +13,7 @@ This file separates implemented mechanisms from the capabilities still required 
 ## 1. Boot chain — BLOCKED
 Current x86_64 image uses GRUB 2 / Multiboot2. GRUB is included in the ISO and is therefore a runtime boot-chain dependency.
 
-Implemented in the v46 working branch:
+KDRV fallback policy:
 - Added a fixed-layout, versioned KIRA BootInfo v1 contract (`bootinfo.h`) with physical-address semantics, memory-map records, framebuffer, ACPI/FDT pointers, modules, command line, architecture and boot mode.
 - Added strict bounds/overflow/shape validation (`bootinfo.c`), compiled into the kernel, plus host regression tests.
 - Normalized the current Multiboot2 handoff into BootInfo before PMM setup; PMM now reserves boot modules and framebuffer ranges even when firmware reports the containing RAM as usable, and keeps those reservations when high memory is mapped. Host regression cases cover low-memory modules and a high-memory framebuffer.
@@ -64,31 +64,36 @@ Still required:
 Unsigned local packages remain explicitly untrusted by publisher and require the existing local user confirmation. This is not publisher authentication.
 
 ## 5. DMA isolation — PARTIAL (fail-closed fallback implemented)
-The current kernel does not yet have a production-ready, hardware-validated IOMMU domain path. The branch contains partial Intel VT-d code and ARM SMMUv3 controller/domain scaffolding, but neither is sufficient evidence of safe DMA translation. A DMA-capable device without a correctly configured IOMMU domain can access physical memory outside a process's address-space boundary.
+The current kernel does not yet have a production-ready, hardware-validated IOMMU domain path. Intel VT-d has exercised isolated KDRV on x86-64 QEMU; ARM SMMUv3 has discovery and deny-only controller evidence, not attached KDRV domains. Neither establishes physical hardware support. A DMA-capable device without a correctly configured IOMMU domain can access physical memory outside a process's address-space boundary.
 
 Implemented in the v46 working branch:
 - KDRV refuses Ring 3 driver packages requesting CAP_DMA or CAP_IRQ unless the policy is explicitly told that this exact device has an isolated IOMMU domain.
-- The current KDRV call site passes "not isolated"; therefore no untrusted Ring 3 driver can enable bus mastering or MSI.
+- On ARM64 the IOMMU policy reports no isolated device: its KDRV-facing interface remains fail-closed.
 - PCI configuration writes from Ring 3 no longer permit setting PCI_COMMAND_MASTER.
 - Host policy tests cover MMIO-only acceptance and DMA/MSI rejection without isolation.
 
-Implemented for Intel VT-d on x86-64 (branch mem-vtd; evidence is host hardware model + QEMU q35 `intel-iommu`, NOT physical hardware):
+Historical Intel VT-d x86-64 implementation notes (branch mem-vtd; host model and QEMU q35 `intel-iommu`, not physical hardware):
 - `iommu_init()` (called from `blk_probe()` right after `pci_init()`, before any driver DMA) parses and validates DMAR (length, checksum, DRHD/RMRR/scope bounds, one INCLUDE_PCI_ALL per segment), builds root/context tables, gives EVERY enumerated PCI function a pass-through context (logged per device as "passthrough: unrestricted DMA, NOT isolated"), then enables translation (SRTP, global context+IOTLB invalidation, TE). Without DMAR, or when the table/unit is rejected, nothing is touched and behaviour is as before.
 - API `iommu_isolate_device / iommu_map / iommu_unmap / iommu_unmap_all / iommu_release_device / iommu_device_isolated` (iommu.h): an isolated device gets its own 4-level second-level domain with no mappings; it reaches only pages granted with `iommu_map` (page granularity, separate R/W). IOTLB is invalidated on map/unmap. DMA faults are drained from the fault recording registers by `iommu_fault_poll()` (kernel main loop), logged one line each (rate limited per device), never fatal.
 - Isolated today: virtio-blk only (queue + request buffers granted; ACCESS_PLATFORM negotiated). At every boot the driver runs an enforcement check (a queue whose memory was NOT granted must raise a VT-d fault); without that evidence, or if the device does not negotiate ACCESS_PLATFORM, the device is returned to pass-through and logged as not isolated.
-- KDRV: for a Ring 3 driver with CAP_DMA/CAP_IRQ the kernel calls `iommu_isolate_device()` and passes `iommu_device_isolated()` of THAT device to `kdrv_dma_policy_allow()`; `sys_dma_alloc` grants each buffer to the device's domain and `release()` unmaps everything before the pages are freed. Not exercised on a real Ring 3 driver in QEMU (see tests/vtd_boot_test.sh for what is).
+- KDRV: for a Ring 3 driver with CAP_DMA/CAP_IRQ the kernel calls `iommu_isolate_device()` and passes `iommu_device_isolated()` of THAT device to `kdrv_dma_policy_allow()`; `sys_dma_alloc` grants each buffer to the device's domain and `release()` unmaps everything before the pages are freed. A later, ordinary Ring 3 PCnet stop in x86-64 QEMU returned all 196 DMA/ring pages after revoking the mappings ([serial log](https://github.com/Masuku4129/kira_os_/actions/runs/50546786347/artifacts/17333777322)). [#218](https://github.com/Masuku4129/kira_os_/pull/218) added a PCI Command readback gate that retains buffers and blocks reuse when the readback is unconfirmed. This is not a chip stop acknowledgement: safe restart/rebind ([#211](https://github.com/Masuku4129/kira_os_/pull/211)) and physical PCnet remain unverified.
 - Everything else stays unrestricted and says so in the log: ahci, nvme, xhci/uhci, hda/ac97, e1000, other virtio devices, bridges, devices named by an RMRR (they cannot be isolated), devices no DMAR unit covers, other PCI segments, units without pass-through support / 4-level tables. Interrupt remapping is not used (MSI writes are not restricted). Devices behind PCIe-to-PCI bridges only get a pass-through context for the (secondary bus, 0, 0) alias. No hot-plug, no ATS/PASID/scalable mode, no queued invalidation, fault interrupts are polled (up to ~10 ms).
+
+ARM64 evidence as of dev.19 ([version ledger](VERSIONS.md)):
+- Boot validates the FDT PCI host, declared requester-to-stream routes and controller aperture as inventory only. It does not activate SMMUv3 or attach any KDRV domain.
+- Prepare/allocation unwind, command completion and timeout retention are covered by the host controller model. The same QEMU session matched a passive PCI function's verified identity to its FDT route and acknowledged a deny-only entry's publication and revocation ([#256 CI](https://github.com/Masuku4129/kira_os_/actions/runs/50625528194)). No device DMA transfer was exercised.
+- The controller retains its original platform descriptor while it owns its queues and table, even after disable; an alternate descriptor is refused before controller access ([#260 CI](https://github.com/Masuku4129/kira_os_/actions/runs/50628225321)). This is per-object ownership, not a requester/domain lifetime or controller memory reclaim test.
 
 Still required:
 - Complete platform discovery and validation for AMD-Vi and ARM SMMU; VT-d on real hardware (more than one DRHD, RMRR users such as legacy USB, 39-bit-only units).
 - The remaining built-in drivers (ahci, nvme, xhci, hda, e1000, other virtio) must be moved into isolated domains one by one.
-- Finish architecturally correct per-device domains, map/unmap, invalidation and fault reporting. SMMUv3 currently allocates a context table and stage-1 root but does not yet populate a validated Context Descriptor linking the translation root; do not enable device attachment or treat map/unmap as safe hardware translation.
-- Add SMMUv3 host regression coverage for prepare/allocation unwind (now added; CI result pending), followed by spec-derived tests for STE/CD encoding, StreamID ownership, CMDQ wrap/full, CMD_SYNC completion, timeout and teardown.
+- Finish architecturally correct per-device domains, map/unmap, invalidation and fault reporting. ARM64 still needs a validated per-device translation context and root, ownership, confirmed revocation and cleanup before device attachment or any DMA grant.
+- Extend the existing SMMUv3 controller regression to cover production StreamID/domain ownership, translation STE/CD encoding, and teardown with confirmed revocation and retention on failure.
 - DMA masks, cache maintenance and bounce-buffer fallback where appropriate.
 - Negative hardware-model tests proving a device cannot DMA outside its assigned pages.
 - Trusted in-kernel DMA drivers need a separate platform-level isolation and memory ownership review.
 
-This fallback is intentionally restrictive: DMA-backed external drivers will not start until isolation is implemented. QEMU modelling is not physical IOMMU validation.
+This fallback is intentionally restrictive: DMA-backed external drivers must not start for a device unless its isolation is established. QEMU modelling is not physical IOMMU validation.
 
 ## 6. Platform completeness — OPEN
 - ACPI AML `_PRT` and legacy PCI INTx routing need completion or explicit unsupported-device reporting.
