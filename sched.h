@@ -106,19 +106,21 @@ thread_t* sched_create_proc(const char* name, void (*entry)(void*), void* arg, t
 /* Все поля идентичности и политики задаются до публикации потока в очереди планировщика. */
 thread_t* sched_create_proc_ex(const char* name, void (*entry)(void*), void* arg, thread_prio_t prio,
                                uint64_t cr3, void* proc, uint32_t pid, uint32_t weight, uint32_t limit);
-/* Internal first-thread preparation, not a process handle or a syscall.
-   A nonzero ticket must be consumed synchronously by exactly one admit or abort;
-   do not block or pass it to another owner. The process resources remain with
-   the caller until admission. The scheduler owns only the stack and hidden slot.
-   Admit is allocation-free. Both terminal operations reject consumed tickets. */
-typedef struct {
-    uint64_t ticket;
-    unsigned slot;
-} sched_reservation_t;
-sched_reservation_t sched_reserve_first(const char* name, void (*entry)(void*), uint64_t root,
-                                        void* proc, uint32_t pid);
-int sched_admit_reserved(sched_reservation_t held);
-int sched_abort_reserved(sched_reservation_t held);
+/* Internal first-thread contract (not a process handle or a syscall).
+   Initialize the stack owner to {0}; do not copy it or share it concurrently.
+   Prepare/discard call the stack allocator: use them outside caller locks.
+   Commit takes sched_lock without allocating or switching. On refusal the
+   caller still owns the stack; on success the handle is cleared and the
+   ordinary scheduler owns it. No unqueued slot survives the commit scope.
+   After a successful commit call sched_notify_first promptly, once outside
+   any caller lock. A numeric remote_cpu of UINT32_MAX needs no IPI. */
+typedef struct { uint8_t* stack; } sched_first_stack_t;
+typedef struct { unsigned remote_cpu; int admitted; } sched_first_result_t;
+int sched_prepare_first_stack(sched_first_stack_t* prepared);
+int sched_discard_first_stack(sched_first_stack_t* prepared);
+sched_first_result_t sched_commit_first(sched_first_stack_t* prepared, const char* name, void (*entry)(void*),
+                                        uint64_t root, void* proc, uint32_t pid);
+void sched_notify_first(sched_first_result_t result);
 
 // Вызывается из потока процесса при завершении: дальше он живёт в адресном пространстве ядра.
 void sched_detach_space(void);
