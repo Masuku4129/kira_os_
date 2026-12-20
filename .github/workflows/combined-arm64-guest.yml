@@ -94,6 +94,7 @@ jobs:
             --disk combine-work/staged/kira-arm64.disk --forge-sha256 "$forge_sha" \
             --dozor-sha256 "$dozor_sha" --kfstool "$PWD/combine-work/kfstool" --out combine-work/evidence
           python3 ci/build_manifest.py verify --profile arm64-qemu --commit "$commit" --root combine-work/staged
+          cp -- "$provenance" combine-work/staged/guest-provenance.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -105,8 +106,4 @@ jobs:
         with:
           name: combined-arm64-guest
           if-no-files-found: error
-          path: |
-            combine-work/staged/kira-arm64.img
-            combine-work/staged/kira-arm64.disk
-            combine-work/staged/arm64-qemu-manifest.json
-            combine-work/payload/guest-provenance.json
+          path: combine-work/staged/
