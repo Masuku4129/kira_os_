@@ -2,6 +2,7 @@
 #define PROC_H
 #include <stdint.h>
 #include <stddef.h>
+#include "include/kvr_data_snapshot.h"
 
 /* Процесс = своё адресное пространство (PML4) + поток планировщика в Ring 3.
    Код и данные процесса видны только ему: нижняя половина PML4 (ядро) без бита USER. */
@@ -21,6 +22,11 @@ void proc_unmap_pages(uint64_t va, uint32_t pages);                             
 uint32_t proc_current_caps(void);        /* права текущего процесса (caps.h); 0 - не процесс */
 int  proc_cap_denied(uint32_t cap, uint64_t nr);   /* записывает отказ в журнал (раз на процесс); возвращает KE_PERM */
 const char* proc_current_grant(void);   /* "" - права нет */
+/* Consumes the supplied snapshot on both success and failure. */
+int  proc_spawn_wasm_data(const void* image, size_t len, const char* grant, kvr_data_snapshot_t* snapshot);
+int64_t proc_kvr_data_size(void);
+int64_t proc_kvr_data_read(uint64_t udst, uint64_t len, uint64_t off);
+int64_t proc_kvr_data_close(void);
 int  proc_spawn_elf_ex(const char* name, const void* image, size_t len, const char* grant, const char* args);
 /* Запуск недоверенного/внешне подписанного образа: capabilities всегда нулевые, независимо от имени. */
 int  proc_spawn_elf_unprivileged(const char* name, const void* image, size_t len, const char* args);

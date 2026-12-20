@@ -23,6 +23,7 @@
 #include "caps.h"
 #include "smp.h"
 #include "kdrv.h"
+#include "uaccess.h"
 
 /* Адреса программы (пользовательская половина):
      0x80_0000_0000 .. 0x80_4000_0000  сегменты ELF (1 ГБ; сколько страниц - по ОЗУ машины)
@@ -56,6 +57,8 @@ typedef struct {
     char name[16];
     char grant[128];                   /* файл, который программе разрешено читать (выдан при запуске; "" - нет) */
     char args[128];                    /* строка аргументов запуска (run имя аргументы) */
+    kvr_data_snapshot_t kvr_data;
+    kmutex_t kvr_data_lock;      /* independent of mx: copy_to_user may grow user stack */
     uint32_t heap_pages;
     volatile uint32_t nthreads;
     volatile uint32_t dying;
@@ -128,24 +131,32 @@ void proc_user_window(uint64_t* lo, uint64_t* hi, uint32_t* max_pages) {
 int proc_spawn_elf(const char* name, const void* image, size_t len) { return proc_spawn_elf_ex(name, image, len, 0, 0); }
 int proc_spawn_elf_grant(const char* name, const void* image, size_t len, const char* grant) { return proc_spawn_elf_ex(name, image, len, grant, 0); }
 
-static int spawn(const char* name, const void* image, size_t len, const char* grant, const char* args, int own_caps, uint32_t caps, uint32_t drv);
+static int spawn(const char* name, const void* image, size_t len, const char* grant, const char* args, int own_caps, uint32_t caps, uint32_t drv, kvr_data_snapshot_t* snapshot);
 
 int proc_spawn_elf_ex(const char* name, const void* image, size_t len, const char* grant, const char* args) {
-    return spawn(name, image, len, grant, args, 0, 0, 0);
+    return spawn(name, image, len, grant, args, 0, 0, 0, NULL);
+}
+
+int proc_spawn_wasm_data(const void* image, size_t len, const char* grant, kvr_data_snapshot_t* snapshot) {
+    if (!snapshot) return -1;
+    const int pid = snapshot->bytes ? spawn("wasm", image, len, grant, NULL, 0, 0, 0, snapshot) : -1;
+    uint8_t* rest = kvr_data_take(snapshot);
+    if (rest) kfree(rest);
+    return pid;
 }
 
 int proc_spawn_elf_unprivileged(const char* name, const void* image, size_t len, const char* args) {
-    return spawn(name, image, len, 0, args, 1, 0, 0);
+    return spawn(name, image, len, 0, args, 1, 0, 0, NULL);
 }
 
 /* Драйвер Ring 3: права не из таблицы доверенных программ, а из пакета (запрошены в .kdrv и подтверждены в .rec); процесс привязан
    к одному устройству (slot - привязка в kdrv.c). */
 int proc_spawn_driver(const char* name, const void* image, size_t len, uint32_t caps, uint32_t slot, const char* args) {
-    return spawn(name, image, len, 0, args, 1, caps & CAP_DRIVER_, slot + 1);
+    return spawn(name, image, len, 0, args, 1, caps & CAP_DRIVER_, slot + 1, NULL);
 }
 
 
-static int spawn(const char* name, const void* image, size_t len, const char* grant, const char* args, int own_caps, uint32_t caps, uint32_t drv) {
+static int spawn(const char* name, const void* image, size_t len, const char* grant, const char* args, int own_caps, uint32_t caps, uint32_t drv, kvr_data_snapshot_t* snapshot) {
     elf_info_t info;
     int e = elf_parse(image, len, USER_CODE_VA, USER_CODE_END, max_proc_pages(), &info);
     if (e != ELF_OK) {
@@ -158,6 +169,7 @@ static int spawn(const char* name, const void* image, size_t len, const char* gr
     for (unsigned i = 0; i < max_procs; i++) if (!procs[i].used) { p = &procs[i]; break; }
     if (!p) { spin_unlock_irqrestore(&proc_lock, f); return -1; }
     p->used = 1;                       /* занят до конца настройки */
+    p->kvr_data = (kvr_data_snapshot_t){0};
     p->caps = own_caps ? caps : caps_for_program(name);
     p->drv = drv;
     p->cap_denied = 0;
@@ -217,9 +229,21 @@ static int spawn(const char* name, const void* image, size_t len, const char* gr
     while (name[k] && k < sizeof(p->name) - 1) { p->name[k] = name[k]; k++; }
     p->name[k] = 0;
 
+    { kmutex_t z = KMUTEX_INIT; p->kvr_data_lock = z; }
+    if (snapshot && kvr_data_move(&p->kvr_data, snapshot) != KVR_DATA_OK) {
+        vmm_space_destroy(root);
+        p->used = 0;
+        return -1;
+    }
     thread_t* t = sched_create_proc_ex(p->name, user_entry, p, PRIO_NORMAL, root, p,
                                        p->pid, SCHED_WEIGHT_NORMAL, 0);
-    if (!t) { vmm_space_destroy(root); p->used = 0; return -1; }
+    if (!t) {
+        uint8_t* rejected = kvr_data_take(&p->kvr_data);
+        if (rejected) kfree(rejected);
+        vmm_space_destroy(root);
+        p->used = 0;
+        return -1;
+    }
 
     uart_print("[KIRA PROC] pid "); uart_print_dec(p->pid);
     uart_print(" '"); uart_print(p->name);
@@ -360,6 +384,37 @@ int proc_cap_denied(uint32_t cap, uint64_t nr) {
 const char* proc_current_name(void) { proc_t* p = current_proc(); return p ? p->name : ""; }
 const char* proc_current_grant(void) { proc_t* p = current_proc(); return p ? p->grant : ""; }
 const char* proc_current_args(void) { proc_t* p = current_proc(); return p ? p->args : ""; }
+
+int64_t proc_kvr_data_size(void) {
+    proc_t* p = current_proc();
+    if (!p) return KE_BADH;
+    kmutex_lock(&p->kvr_data_lock);
+    const int64_t n = p->kvr_data.bytes ? (int64_t)p->kvr_data.size : KE_BADH;
+    kmutex_unlock(&p->kvr_data_lock);
+    return n;
+}
+int64_t proc_kvr_data_read(uint64_t udst, uint64_t len, uint64_t off) {
+    proc_t* p = current_proc();
+    if (!p) return KE_BADH;
+    if (len > KVR_DATA_MAX) return KE_ARG;
+    kmutex_lock(&p->kvr_data_lock);
+    const uint8_t* bytes;
+    int64_t n = kvr_data_span(&p->kvr_data, off, (size_t)len, &bytes);
+    if (n < 0) n = KE_BADH;
+    if (n > 0 && copy_to_user(udst, bytes, (uint64_t)n) != 0) n = KE_ARG;
+    kmutex_unlock(&p->kvr_data_lock);
+    return n;
+}
+int64_t proc_kvr_data_close(void) {
+    proc_t* p = current_proc();
+    if (!p) return KE_BADH;
+    kmutex_lock(&p->kvr_data_lock);
+    uint8_t* bytes = kvr_data_take(&p->kvr_data);
+    kmutex_unlock(&p->kvr_data_lock);
+    if (!bytes) return KE_BADH;
+    kfree(bytes);
+    return 0;
+}
 uint32_t proc_current_pid(void) { proc_t* p = current_proc(); return p ? p->pid : 0; }
 
 unsigned proc_limit(void) { return max_procs; }
@@ -425,6 +480,8 @@ void proc_dump(void) {
    адресном пространстве, других потоков процесса нет ни на одном ядре. */
 static void teardown(proc_t* p) {
     uint32_t pid = p->pid;
+    uint8_t* remaining = kvr_data_take(&p->kvr_data);
+    if (remaining) kfree(remaining);  /* last thread; this owner no longer runs */
     gfx_proc_gone(pid);                    /* окно приложения снимет поток дисплея */
     net_proc_gone(pid);                    /* соединения TCP программы закрываются */
     audio_proc_gone(pid);                  /* и её поток звука */
