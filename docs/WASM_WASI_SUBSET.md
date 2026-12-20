@@ -1,0 +1,43 @@
+# WebAssembly and WASI subset in KIRA OS
+
+Scope: dev.9 (`e5f362abf63768193a8fe67d16acd15d11759b9e`), master plan C/C5 and N. This is a map of implemented paths and sampled evidence, not a feature-complete standards or isolation certification.
+
+| Surface | Implementation and evidence |
+|---|---|
+| Core scalar Wasm | `userland/wasm.c`: i32/i64/f32/f64 arithmetic and conversions, structured control, ordinary and indirect calls, and scalar loads/stores. `wtest`, `ftest`, and `wmix` compare representative results with native programs in host tests. This is not exhaustive opcode/type-stack validation. |
+| Linear memory | Tested host growth and bulk copy/fill are specific cases. The identical `bulk_overlap.wasm` fixture executed with real x86-64 JIT and ARM64 interpreter in [run 50599378225](https://github.com/Masuku4129/kira_os_/actions/runs/50599378225). This does not imply other bulk-memory proposals or memory models are supported. |
+| Execution engines | The interpreter is portable; x86-64 builds can select native JIT or fall back to interpretation. ARM64 is interpreter-only. A JIT claim requires the actual native-code marker, not a successful run alone. |
+| KIRA imports | Project-specific namespace `kira`: `write`, `sleep`, `ticks`, `exit`, `gfx_create`, `gfx_present`, `gfx_event`, `data_size`, `data_read`, `data_close`; KIRA data grants are not WASI filesystem access. |
+
+The full current **`wasi_snapshot_preview1` import allowlist** (see `userland/wasm.c`):
+
+| Imports | KIRA behavior and verification boundary |
+|---|---|
+| `fd_write` | Console output on open stdout/stderr (1/2), including multiple iovecs. `wasitest` exercises both streams in host tests. |
+| `fd_close`, `fd_seek`, `fd_fdstat_get` | Standard descriptors 0–2 only; close is per execution, seek on an open stream returns SPIPE, and fdstat reports console metadata. Host `wasitest` exercises the common lifecycle. No general file descriptors. |
+| `clock_time_get` | Monotonic clock only. The existing host test checks nondecreasing samples. |
+| `args_sizes_get`, `args_get`, `environ_sizes_get`, `environ_get` | Always empty argv and environment; successful size queries return zero counts and byte sizes. Existing host test only exercises size queries. The proposed fixture also calls the getters with valid writable guest memory. No support claim for nonempty launch arguments or environment. |
+| `proc_exit` | Terminates with a requested guest status; existing host `wasitest` checks status 3. |
+
+Imports such as WASI file opens/reads, sockets, and randomness are outside this allowlist; do not infer general Preview1, Preview2, or Component Model compatibility.
+
+## Standalone empty-context fixture
+
+Run `python3 tests/wasi_empty_context.py /tmp/wasi_empty_context.wasm`. The current 536-byte module has SHA-256 `5e7338cf2e2a4037d67fe86443b1a63350ea8ce711f358584cbbdde3e1a241f6`. Expected KIRA output is exactly `wasi: empty argv and environ\n`, then runtime exit status 7; fixture exits 1 on context mismatch and 2 on output failure.
+
+Observed reference execution: Wasmtime 51.0.0 (official Python package), explicitly empty argv/environment, no preopens, produced the expected line and status 7. Node v24.24.0's Preview1 binding succeeded on both zero-size queries but returned 28 (INVAL) on `args_get(16, 20)`; the module then exited 1 without output. This cross-engine difference is recorded as observed behavior, without assigning fault or universal compatibility. The fixture does not test values written to unused vector storage.
+
+## KIRA runners
+
+The identical pinned fixture was run in Work with the optimized GCC host runner from `tests/wasm_host.c`. Both actual x86-64 JIT (768 native bytes) and forced interpreter emitted the exact line and returned code 7. That was a host run, not ARM64 guest evidence.
+
+Reusable commands (no CI workflow is changed here):
+
+```sh
+gcc -O2 -w -I. -o /tmp/kira-wasm-host tests/wasm_host.c -lm
+python3 ci/wasi_empty_check.py host --runner /tmp/kira-wasm-host --out wasi-empty/host
+python3 ci/wasi_empty_check.py guest --arch x86 --image kira.iso --disk kira.disk --out wasi-empty/x86
+python3 ci/wasi_empty_check.py guest --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out wasi-empty/arm64
+```
+
+QEMU checks pin the same module, require the actual engine marker, exact same-PID stdout, runtime and kernel status 7, and positive same-PID PMM cleanup. Real QEMU results for this fixture and physical hardware results are pending.

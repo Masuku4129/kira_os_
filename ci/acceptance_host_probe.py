@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 
 PROBES = {
+    "wasi-empty": ["-O2", "-w", "-I.", "tests/wasm_host.c", "-lm"],
     "kvr-snapshot": [
         "-std=c11",
         "-O1",
@@ -55,6 +56,11 @@ def main():
         build = subprocess.run(["gcc", *PROBES[case], "-o", str(exe)], check=False)
         if build.returncode:
             return build.returncode
+        if case == "wasi-empty":
+            return subprocess.run([
+                "python3", "ci/wasi_empty_check.py", "host", "--runner", str(exe),
+                "--out", "wasi-empty-ci-out/host"
+            ], check=False).returncode
         return subprocess.run([str(exe)], check=False).returncode
 
 if __name__ == "__main__":

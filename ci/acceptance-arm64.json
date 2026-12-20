@@ -97,6 +97,23 @@
       "timeout_sec": 240
     },
     {
+      "name": "wasi-empty",
+      "argv": [
+        "python3",
+        "ci/wasi_empty_check.py",
+        "guest",
+        "--arch",
+        "arm64",
+        "--image",
+        "kira-arm64.img",
+        "--disk",
+        "kira-arm64.disk",
+        "--out",
+        "wasi-empty-ci-out/arm64"
+      ],
+      "timeout_sec": 240
+    },
+    {
       "name": "boot-profile",
       "argv": [
         "python3",
