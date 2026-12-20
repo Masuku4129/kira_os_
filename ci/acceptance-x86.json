@@ -237,6 +237,56 @@
         "gpu-ci-out/x86"
       ],
       "timeout_sec": 240
+    },
+    {
+      "name": "kvr-native-exit",
+      "argv": [
+        "python3",
+        "ci/native_thread_exit_vm.py",
+        "--arch",
+        "x86",
+        "--image",
+        "kira.iso",
+        "--disk",
+        "kira.disk",
+        "--out",
+        "kvr-native-exit-ci-out/x86"
+      ],
+      "timeout_sec": 270
+    },
+    {
+      "name": "wasm-growth",
+      "argv": [
+        "python3",
+        "ci/wasm_bulk_vm.py",
+        "--fixture",
+        "grow",
+        "--arch",
+        "x86",
+        "--image",
+        "kira.iso",
+        "--disk",
+        "kira.disk",
+        "--out",
+        "wasm-growth-ci-out/x86"
+      ],
+      "timeout_sec": 240
+    },
+    {
+      "name": "kvr-native-peer-exit",
+      "argv": [
+        "python3",
+        "ci/native_peer_exit_vm.py",
+        "--arch",
+        "x86",
+        "--image",
+        "kira.iso",
+        "--disk",
+        "kira.disk",
+        "--out",
+        "acceptance-x86/native-peer-evidence"
+      ],
+      "timeout_sec": 270
     }
   ]
 }

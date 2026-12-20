@@ -255,6 +255,72 @@
         "gpu-ci-out/smmu-queue"
       ],
       "timeout_sec": 100
+    },
+    {
+      "name": "kvr-native-exit",
+      "argv": [
+        "python3",
+        "ci/native_thread_exit_vm.py",
+        "--arch",
+        "arm64",
+        "--image",
+        "kira-arm64.img",
+        "--disk",
+        "kira-arm64.disk",
+        "--out",
+        "kvr-native-exit-ci-out/arm64"
+      ],
+      "timeout_sec": 270
+    },
+    {
+      "name": "smmu-paused-pci-metadata",
+      "argv": [
+        "python3",
+        "tests/arm_smmu_metadata.py"
+      ],
+      "timeout_sec": 95
+    },
+    {
+      "name": "smmu-same-vm-deny-metadata",
+      "argv": [
+        "python3",
+        "tests/arm_smmu_metadata_lab.py"
+      ],
+      "timeout_sec": 145
+    },
+    {
+      "name": "wasm-growth",
+      "argv": [
+        "python3",
+        "ci/wasm_bulk_vm.py",
+        "--fixture",
+        "grow",
+        "--arch",
+        "arm64",
+        "--image",
+        "kira-arm64.img",
+        "--disk",
+        "kira-arm64.disk",
+        "--out",
+        "wasm-growth-ci-out/arm64"
+      ],
+      "timeout_sec": 240
+    },
+    {
+      "name": "kvr-native-peer-exit",
+      "argv": [
+        "python3",
+        "ci/native_peer_exit_vm.py",
+        "--arch",
+        "arm64",
+        "--image",
+        "kira-arm64.img",
+        "--disk",
+        "kira-arm64.disk",
+        "--out",
+        "acceptance-arm64/native-peer-evidence"
+      ],
+      "timeout_sec": 270
     }
   ]
 }

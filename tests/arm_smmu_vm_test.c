@@ -1,4 +1,7 @@
 #include "drivers/iommu/arm_smmu.h"
+#ifdef KIRA_SMMU_METADATA_LAB
+#include "arm_smmu_metadata_tuple.h"
+#endif
 static _Alignas(16384) uint8_t arena[16u * 4096u];
 static size_t used, releases;
 static void *alloc(void *ctx, size_t pages, uint64_t *phys) {
@@ -28,8 +31,45 @@ static __attribute__((noreturn)) void finish(void) {
     __asm__ volatile ("hvc #0" : "+r"(x0) : : "memory");
     for (;;) __asm__ volatile ("wfi");
 }
+#ifdef KIRA_SMMU_METADATA_LAB
+/* QEMU virt bare-metal ELF: FDT at first RAM byte. The existing lab ELF
+   starts above that location; stop if the fixture's layout does not fit. */
+extern const uint8_t _start[];
+static void uart_hex(uint64_t n) {
+    char value[17] = {0};
+    for (unsigned i = 0; i < 16; ++i) {
+        value[15 - i] = "0123456789abcdef"[n & 15u];
+        n >>= 4;
+    }
+    uart(value);
+}
+static uint32_t metadata_sid(void) {
+    const uintptr_t ram = 0x40000000u;
+    const uintptr_t image = (uintptr_t)_start;
+    const void *fdt = (const void *)ram;
+    struct metadata_route route;
+    if (image <= ram || image - ram > 2u * 1024u * 1024u ||
+        !fdt_tree_valid(fdt, (uint32_t)(image - ram)) ||
+        metadata_route_read(fdt, METADATA_TEST_RID, &route) ||
+        route.base != 0x09050000u || route.sid == 0) {
+        uart("SMMU lab route declaration FAIL\n"); finish();
+    }
+    uart("SMMU route tuple: ");
+    uart_hex(METADATA_TEST_RID); uart(" ");
+    uart_hex(route.sid); uart(" ");
+    uart_hex(route.phandle); uart(" ");
+    uart_hex(route.base); uart(" ");
+    uart_hex(route.bytes); uart("\n");
+    return route.sid;
+}
+#endif
 static struct kira_smmu smmu;
 void smoke_main(void) {
+#ifdef KIRA_SMMU_METADATA_LAB
+    const uint32_t sid = metadata_sid();
+#else
+    const uint32_t sid = 13;
+#endif
     static const struct kira_smmu_platform p = {.map_mmio=mapping, .alloc_dma_pages=alloc,
         .free_dma_pages=release, .write_barrier=barrier, .read_barrier=barrier};
     if (kira_smmu_v3_prepare(&smmu, 0x09050000u, &p)) { uart("SMMU prepare FAIL\n"); finish(); }
@@ -37,9 +77,7 @@ void smoke_main(void) {
     for (unsigned i=0; i<520; ++i) {
         if (kira_smmu_v3_sync(&smmu, &p)) { uart("SMMU repeated command completion FAIL\n"); finish(); }
     }
-    /* There are no attached DMA endpoints: only inspect the owned table and
-       require QEMU to acknowledge the configuration + sync transactions. */
-    const uint32_t sid = 13;
+    /* No endpoint is driven: inspect only the lab table and command ACKs. */
     if (kira_smmu_v3_set_deny(&smmu, &p, sid, 1)) { uart("SMMU deny publication FAIL\n"); finish(); }
     const uint64_t *ste = (const uint64_t *)smmu.stream_table + 8u * sid;
     if (ste[0] != 1) { uart("SMMU deny encoding FAIL\n"); finish(); }
