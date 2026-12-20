@@ -4,7 +4,28 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum { KVR_DATA_MAX = 16384 };
+enum { KVR_DATA_MAX = 16384, KVR_DATA_PATH_MAX = 128 };
+/* Typed launch policy: one named file on the system's native /data volume. */
+static inline int kvr_data_path_ok(const char* path) {
+    const char prefix[] = "/data/";
+    if (!path) return 0;
+    for (unsigned i = 0; i < sizeof prefix - 1; ++i) if (path[i] != prefix[i]) return 0;
+    unsigned component = 0;
+    for (unsigned i = sizeof prefix - 1; i < KVR_DATA_PATH_MAX; ++i) {
+        const unsigned char c = (unsigned char)path[i];
+        if (!c) return component != 0;
+        if (c == '/') {
+            if (!component) return 0;
+            component = 0;
+            continue;
+        }
+        const int alnum = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+        if (!alnum && (!component || (c != '-' && c != '_' && c != '.'))) return 0;
+        ++component;
+    }
+    return 0;
+}
+
 enum { KVR_DATA_OK = 0, KVR_DATA_INVALID = -1, KVR_DATA_NOMEM = -2,
        KVR_DATA_READ_ERROR = -3, KVR_DATA_TOO_LARGE = -4 };
 

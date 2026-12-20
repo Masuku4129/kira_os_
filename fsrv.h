@@ -19,7 +19,8 @@ enum { FS_OP_READ = 1, FS_OP_WRITE = 2, FS_OP_STAT = 3, FS_OP_LIST = 4, FS_OP_RE
        FS_OP_SYS_READ = 9, FS_OP_SYS_STAT = 10,
        FS_OP_INC_READ = 11, FS_OP_INC_STAT = 12,
        FS_OP_DRV_STAT = 13, FS_OP_DRV_READ = 14, FS_OP_DRV_WRITE = 15, FS_OP_DRV_REMOVE = 16, FS_OP_DRV_LIST = 17,
-       FS_OP_DRV_START = 18, FS_OP_DRV_STOP = 19, FS_OP_DRV_LAST = 19 };
+       FS_OP_DRV_START = 18, FS_OP_DRV_STOP = 19, FS_OP_DRV_LAST = 19,
+       FS_OP_KVR_READ = 20, FS_OP_KVR_SIZE = 21, FS_OP_KVR_CLOSE = 22 };
 /* FS_OP_DRV_*: пакеты драйверов Ring 3 в /drv (kdrv_format.h) - только программам drvget и drvman с CAP_FS.
    START/STOP (имя «ИМЯ.kdrv», без данных): ставят в очередь менеджера драйверов запуск или остановку; результат 0 = принято, итог виден
    по списку PCI (KDRV_SYS_PCILIST) и журналу ядра. Имя - «ИМЯ.kdrv», «ИМЯ.rec» или «ИМЯ.sig».
