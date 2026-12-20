@@ -87,6 +87,14 @@
       "timeout_sec": 120
     },
     {
+      "name": "forge-offline-kirafs",
+      "argv": [
+        "python3",
+        "tests/forge_local_proof_test.py"
+      ],
+      "timeout_sec": 120
+    },
+    {
       "name": "host-regression",
       "argv": [
         "bash",

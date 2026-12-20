@@ -49,4 +49,12 @@ def main(kfstool):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve())
+    if len(sys.argv) > 1:
+        main(Path(sys.argv[1]).resolve())
+    else:
+        with tempfile.TemporaryDirectory(prefix="forge-kfstool-") as work:
+            kfstool = Path(work) / "kfstool"
+            subprocess.run(["gcc", "-O1", "-Wall", "-DKFS_NO_THREADS", "-I.", "-Iarch/x86_64",
+                            "-o", kfstool, "tools/kfstool.c", "kfs.c", "store.c", "sha256.c"],
+                           cwd=ROOT, timeout=60, check=True)
+            main(kfstool)
