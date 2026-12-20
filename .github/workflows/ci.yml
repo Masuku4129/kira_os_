@@ -160,6 +160,10 @@ jobs:
           ci/lint.sh
       - name: tools
         run: sudo apt-get update -q && sudo apt-get install -y -q clang lld nasm dosfstools mtools gnu-efi python3-cryptography python3-pil ca-certificates openssl
+      - name: KVR data snapshot private ownership model
+        run: |
+          clang -std=c11 -O1 -g -Wall -Wextra -Werror -I. -fsanitize=address,undefined tests/kvr_data_snapshot_test.c -o /tmp/kvr-data-snapshot-test
+          /tmp/kvr-data-snapshot-test
       - name: Mind synchronization source invariants
         run: python3 ci/check_mind_sync.py
       - name: QMP disconnect and QEMU log regression tests
