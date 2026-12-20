@@ -613,6 +613,15 @@ def _bsd_dma_sc(name, about, pci, ifname, qdev, irq=True):
             {"sleep": 2},
             {"log": [r"\[KIRA DRV\] bsdpcn: возвращено памяти DMA и колец (?P<returned>[1-9][0-9]*) из (?P=returned) стр\..*утечек нет"]},
             {"cmd": "drv", "must": [r"драйвер bsdpcn не работает"]},
+            # Second bind and revoke must really execute: require two completion
+            # records, and reuse the exact same positive payload page count.
+            {"cmd": "drv start bsdpcn", "must": [r"драйвер запущен как drv-bsdpcn"]},
+            {"sleep": 4},
+            {"cmd": "drv stop bsdpcn", "must": [r"останавливаю drv-bsdpcn"]},
+            {"sleep": 2},
+            {"log": [r"\[KIRA DRV\] bsdpcn: возвращено памяти DMA и колец (?P<cycles_pages>[1-9][0-9]*) из (?P=cycles_pages) стр\.[^\r\n]*утечек нет"
+                     r"[\s\S]*?\[KIRA DRV\] bsdpcn: возвращено памяти DMA и колец (?P=cycles_pages) из (?P=cycles_pages) стр\.[^\r\n]*утечек нет"]},
+            {"cmd": "drv", "must": [r"драйвер bsdpcn не работает"]},
         ] if name == "drv-bsd-pcn" else []),
         {"log_forbid": [r"bsdrt: .*FAIL", r"bsd panic", r"irq [0-9]{5,}", r"\[KIRA IOMMU\] DMA fault", r"00:03\.0 .*NOT isolated: (named|no active|domain setup)",
                         r"00:03\.0 back to passthrough"] + NO_ERR},
