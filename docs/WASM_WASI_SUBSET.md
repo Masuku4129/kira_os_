@@ -40,4 +40,15 @@ python3 ci/wasi_empty_check.py guest --arch x86 --image kira.iso --disk kira.dis
 python3 ci/wasi_empty_check.py guest --arch arm64 --image kira-arm64.img --disk kira-arm64.disk --out wasi-empty/arm64
 ```
 
-QEMU checks pin the same module, require the actual engine marker, exact same-PID stdout, runtime and kernel status 7, and positive same-PID PMM cleanup. Real QEMU results for this fixture and physical hardware results are pending.
+QEMU checks pin the same module, require the actual engine marker, exact same-PID stdout, runtime and kernel status 7, and positive same-PID PMM cleanup. Work host and both QEMU guest paths were accepted in [#226](https://github.com/Masuku4129/kira_os_/pull/226); physical hardware remains untested.
+
+## Standalone writable-stdio fixture
+
+Generate with `python3 tests/wasi_writable_stdio.py /tmp/wasi_writable_stdio.wasm`.
+SHA-256: `330923f2a499ce325e068abfae3d1188761967816a0d04ba95a16a400b125ed3`.
+The oracle is stdout exactly `wasi: writable stdio\n`, empty stderr, explicit status 0.
+The fixture calls `fd_fdstat_get` for stdout and stderr and checks only the presence of `FD_WRITE` in the base rights. It submits two ciovecs to stdout and verifies the byte count; it also accepts the observed first-ciovec-only short success and completes the second buffer. Neither filetype nor exact rights masks are portable assertions.
+
+Wasmtime 51.0.0, with writable captured stdout/stderr and no preopens, produced the exact oracle. Its initial two-ciovec write in this configuration consumed only the first ciovec; the bounded continuation was needed. KIRA host and guest verification for this new fixture is pending.
+
+Use a separately built `tests/wasm_host.c` runner as described above; run it with the module as the sole argument, first with `WASM_NOJIT` unset (actual x86-64 JIT marker required), then with `WASM_NOJIT=1` (interpreter marker required). For QEMU, put the pinned module under `/wasm/wasi_writable_stdio.wasm` on a disposable disk, then invoke `wasm /wasm/wasi_writable_stdio.wasm`. Require actual x86-64 JIT or ARM64 interpreter, exact PID-tagged output, runtime and kernel exit zero, and positive cleanup for that PID. No CI workflow change accompanies this fixture.
