@@ -30,7 +30,7 @@ jobs:
           test -f "$sdk_root/platforms/android-35/android.jar"
           echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
       - name: Compile Android library only (no APK)
-        run: gradle -p android/forge-app --no-daemon compileDebugJavaWithJavac
+        run: gradle -p android/forge-app --no-daemon :compileDebugJavaWithJavac
       - name: Compile production application sources (no APK)
         run: gradle -p android/forge-app --no-daemon :apk:compileDebugJavaWithJavac
       - name: Verify the pinned dev.20 ARM64 payload (normal GitHub artifact)
@@ -42,13 +42,13 @@ jobs:
           archive="$RUNNER_TEMP/forge-dev20-arm64.zip"
           gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/17370643190/zip" > "$archive"
           python3 verify-guest-artifact.py "$archive"
-      - name: Confirm packaging refuses missing native runner (no assemble)
+      - name: Confirm final package task refuses missing native runner
         run: |
           set -euo pipefail
           export FORGE_GUEST_ARTIFACT_ZIP="$RUNNER_TEMP/forge-dev20-arm64.zip"
           unset FORGE_VERIFIED_RUNNER
           report="$RUNNER_TEMP/forge-packaging-readiness.log"
-          if gradle -p android/forge-app --no-daemon :apk:checkForgePackagingReadiness >"$report" 2>&1; then
+          if gradle -p android/forge-app --no-daemon :apk:packageDebug >"$report" 2>&1; then
             cat "$report"
             exit 1
           fi
