@@ -18,19 +18,27 @@ EXIT = re.compile(rb"\[KIRA PROC\] pid ([1-9]\d*) 'mt' finished, "
                   rb"exit code (\d+), address space destroyed \((\d+) pages returned to PMM\)\.\r?\n")
 
 
-def thread_row(pid, count):
-    return re.compile(rb"(?m)^[ \t]+" + str(pid).encode() + rb"[ \t]+mt[ \t]+"
-                     + str(count).encode() + rb"\r?$")
+# ps shows one scheduler row per thread, not one process row with a count.
+TABLE = re.compile(rb"(?m)^[ \t]+ID[ \t]+PID[ \t]+NAME[ \t]+STATE[^\r\n]*\r?\n"
+                   rb"(.*?)^[ \t]+quantum:[^\r\n]*\r?$", re.S | re.M)
+ROW = re.compile(rb"(?m)^[ \t]+([1-9]\d*)[ \t]+([1-9]\d*)[ \t]+mt[ \t]+"
+                 rb"(?:ready|RUNNING|sleep|blocked)[ \t]+")
+
+
+def live_snapshots(serial, pid):
+    for table in TABLE.finditer(serial):
+        tids = [int(row[1]) for row in ROW.finditer(table[1]) if int(row[2]) == pid]
+        if len(tids) == len(set(tids)):
+            yield frozenset(tids)
 
 
 def observe_threads(g, pid, count):
-    row = thread_row(pid, count)
     for _ in range(10):
         start = g.command("ps")
-        if row.search(g.data[start:]):
+        if any(len(tids) == count for tids in live_snapshots(g.data[start:], pid)):
             return
         time.sleep(0.12)
-    raise RuntimeError(f"ps did not show PID {pid} with {count} threads")
+    raise RuntimeError(f"ps did not show PID {pid} with {count} live threads")
 
 
 def evidence(serial):
@@ -44,11 +52,14 @@ def evidence(serial):
     final_pid, code, pages = map(int, cleanup.groups())
     if not int(worker[1]) == int(main[1]) == final_pid == pid or code != 7 or pages <= 0:
         raise RuntimeError("native peer cleanup identity, status or pages mismatch")
-    if not thread_row(pid, 2).search(serial[ready.end():worker.start()]):
-        raise RuntimeError("no two-thread observation before worker exit")
-    if not thread_row(pid, 1).search(serial[worker.end():main.start()]):
-        raise RuntimeError("no surviving single-thread observation before main exit")
+    before = [tids for tids in live_snapshots(serial[ready.end():worker.start()], pid) if len(tids) == 2]
+    after = [tids for tids in live_snapshots(serial[worker.end():main.start()], pid) if len(tids) == 1]
+    matches = [(two, one) for two in before for one in after if one < two]
+    if not matches:
+        raise RuntimeError("no matching two-thread and surviving single-thread ps snapshots")
+    two, one = matches[0]
     return {"pid": pid, "exit_code": code, "pmm_pages_returned": pages,
+            "initial_tids": sorted(two), "surviving_tid": next(iter(one)),
             "observed_live_threads": [2, 1], "shared_value": 42}
 
 
