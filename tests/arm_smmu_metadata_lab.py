@@ -91,7 +91,8 @@ def main():
                         "-nostdlib", "-mgeneral-regs-only", "-mstrict-align", "-O2", "-Wall", "-Wextra",
                         "-Werror", "-I.", "-fuse-ld=lld", "-DKIRA_SMMU_METADATA_LAB",
                         "-Wl,-T,tests/arm_smmu_vm.ld", "-o", str(lab), "tests/arm_smmu_vm_start.S",
-                        "tests/arm_smmu_vm_test.c", "drivers/iommu/arm_smmu.c", "fdt.c"],
+                        "tests/arm_smmu_vm_test.c", "drivers/iommu/arm_smmu.c", "fdt.c",
+                        "arch/aarch64/mem.S"],
                        cwd=ROOT, timeout=30, check=True)
         # QEMU places the bare ELF's DTB at RAM start only if load segments
         # leave room there (QEMU 8.2.2 hw/arm/boot.c, arm_load_elf caller).
