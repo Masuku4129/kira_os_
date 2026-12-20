@@ -1213,6 +1213,7 @@ enumerate_only:
 
 /* Inventory only. Keep the IOMMU policy fail-closed until domains and
    acknowledgements are wired to KDRV. No SMMU register is touched here. */
+static fdt_smmu_owner_t smmu_owner_rows[PCI_MAX_DEVS];
 static void arm_smmu_inventory(const void* fdt, const kbi_header_t* bootinfo,
                                uint32_t bootinfo_size, const arm_pci_host_t* host) {
     if (!fdt || !bootinfo || host->node < 0 || !fdt_prop(fdt, host->node, "iommu-map", 0)) return;
@@ -1221,8 +1222,10 @@ static void arm_smmu_inventory(const void* fdt, const kbi_header_t* bootinfo,
         kprintf("[KIRA SMMU] PCI host or segment unsupported; inventory discarded.\n");
         return;
     }
-    unsigned routes = 0;
+    fdt_smmu_inventory_t inv = { .rows = smmu_owner_rows, .capacity = PCI_MAX_DEVS };
+    unsigned unrouted = 0;
     int checked_provider = -1;
+    uint64_t mmio = 0, bytes = 0;
     for (int i = 0; i < pci_count(); i++) {
         const pci_dev_t* d = pci_get(i);
         if (!d || d->bus < host->first_bus || d->bus > host->last_bus || d->dev >= 32 || d->fn >= 8) {
@@ -1239,7 +1242,6 @@ static void arm_smmu_inventory(const void* fdt, const kbi_header_t* bootinfo,
         }
         if (rc == 0) {
             if (checked_provider != target) {
-                uint64_t mmio, bytes;
                 const uint64_t dt_pa = bootinfo->fdt_phys;
                 const uint64_t dt_bytes = fdt_total_size(fdt);
                 if (checked_provider >= 0 || fdt_smmuv3_registers(fdt, target, &mmio, &bytes) ||
@@ -1251,11 +1253,26 @@ static void arm_smmu_inventory(const void* fdt, const kbi_header_t* bootinfo,
                 }
                 checked_provider = target;
             }
-            routes++;
+            fdt_smmu_owner_t owner = { .host = pci, .provider = target, .rid = rid, .sid = sid,
+                                       .aperture_base = mmio, .aperture_size = bytes };
+            if (fdt_smmu_inventory_add(&inv, &owner)) {
+                kprintf("[KIRA SMMU] Duplicate or full owner inventory; inventory discarded.\n");
+                return;
+            }
+        } else {
+            /* The map property is present and the route helper accepted its
+               declaration; rc=1 means no range covers this requester. */
+            unrouted++;
         }
     }
+    fdt_smmu_inventory_finish(&inv);
+    unsigned routes;
+    const fdt_smmu_owner_t* owners = fdt_smmu_inventory_rows(&inv, &routes);
     kprintf("[KIRA SMMU] %u PCI function(s) have explicit stream routes; discovery only, no DMA authorization.\n",
             (uint64_t)routes);
+    if (owners && routes)
+        kprintf("[KIRA SMMU] Inventory: first requester %x -> stream %x; %u requester(s) unrouted.\n",
+                (uint64_t)owners[0].rid, (uint64_t)owners[0].sid, (uint64_t)unrouted);
 }
 
 /* ---------------- вход ---------------- */

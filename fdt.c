@@ -428,3 +428,36 @@ int fdt_pci_smmuv3_route(const void* fdt, int pci, uint16_t rid, int* provider, 
     *sid = result;
     return 0;
 }
+
+int fdt_smmu_inventory_add(fdt_smmu_inventory_t* inv, const fdt_smmu_owner_t* owner) {
+    if (!inv || inv->failed || inv->complete) return -1;
+    if (!owner || !inv->rows || inv->count >= inv->capacity || owner->host < 0 ||
+        owner->provider < 0 || !owner->aperture_size ||
+        owner->aperture_base > UINT64_MAX - owner->aperture_size) {
+        inv->failed = 1;
+        return -1;
+    }
+    for (unsigned i = 0; i < inv->count; i++) {
+        const fdt_smmu_owner_t* row = &inv->rows[i];
+        if (row->host != owner->host || row->provider != owner->provider ||
+            row->aperture_base != owner->aperture_base || row->aperture_size != owner->aperture_size ||
+            row->rid == owner->rid || row->sid == owner->sid) {
+            inv->failed = 1;
+            return -1;
+        }
+    }
+    inv->rows[inv->count++] = *owner;
+    return 0;
+}
+
+void fdt_smmu_inventory_finish(fdt_smmu_inventory_t* inv) {
+    if (inv && !inv->failed) inv->complete = 1;
+}
+
+const fdt_smmu_owner_t* fdt_smmu_inventory_rows(const fdt_smmu_inventory_t* inv, unsigned* count) {
+    if (!count) return 0;
+    *count = 0;
+    if (!inv || !inv->complete || inv->failed) return 0;
+    *count = inv->count;
+    return inv->rows;
+}

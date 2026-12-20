@@ -87,6 +87,11 @@ echo "== scheduler policy (incl. regression: pulsing critical thread) =="
 $CC $FLAGS -o $T/sched tests/sched_test.c sched.c scale.c percpu.c
 $T/sched
 
+echo "== ELF first handoff (ordinary ownership and rollback) =="
+$CC $FLAGS -ffunction-sections -fdata-sections -Wl,--gc-sections -o "$T/proc-spawn" \
+    tests/proc_spawn_test.c elf.c caps.c scale.c percpu.c
+"$T/proc-spawn"
+
 echo "== REAL context switch + FXSAVE/FXRSTOR (arch/x86_64/context.s, 3 threads, xmm live across switches) =="
 RF="-O1 -g -Wall -DKIRA_HOST_TEST -I. -Iarch/x86_64 -no-pie -fno-omit-frame-pointer -mno-red-zone"
 nasm -f elf64 arch/x86_64/context.s -o $T/context.o
