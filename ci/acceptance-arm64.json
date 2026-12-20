@@ -323,6 +323,22 @@
         "wasm-runtime-cap-ci-out/arm64"
       ],
       "timeout_sec": 240
+    },
+    {
+      "name": "kvr-native-peer-exit",
+      "argv": [
+        "python3",
+        "ci/native_peer_exit_vm.py",
+        "--arch",
+        "arm64",
+        "--image",
+        "kira-arm64.img",
+        "--disk",
+        "kira-arm64.disk",
+        "--out",
+        "acceptance-arm64/native-peer-evidence"
+      ],
+      "timeout_sec": 270
     }
   ]
 }
