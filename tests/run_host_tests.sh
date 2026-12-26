@@ -416,6 +416,19 @@ UBSAN_OPTIONS=halt_on_error=1 ASAN_OPTIONS=detect_leaks=0 $T/wasmh build-wasm/wt
 grep -v "^wasm: " $T/w_interp.txt > $T/w_body.txt
 cmp -s $T/w_native.txt $T/w_body.txt || { echo "WASM OUTPUT DIFFERS"; cat $T/w_native.txt $T/w_interp.txt; exit 1; }
 echo "wasm: interpreter output equals native ($(cat $T/w_native.txt | cut -c1-60)...)"
+echo "== KVR: reject incomplete reads before starting a WASM module =="
+for mode in jit interp; do
+    short_rc=0
+    if [ "$mode" = interp ]; then export WASM_NOJIT=1; else unset WASM_NOJIT; fi
+    WASM_HOST_SHORT_GRANT=1 UBSAN_OPTIONS=halt_on_error=1 ASAN_OPTIONS=detect_leaks=0 \
+        "$T/wasmh" build-wasm/wtest.wasm > "$T/short_grant_$mode.txt" 2>&1 || short_rc=$?
+    if [ "$short_rc" -ne 1 ] || ! cmp -s "$T/short_grant_$mode.txt" <(echo 'wasm: incomplete module read'); then
+        cat "$T/short_grant_$mode.txt"
+        exit 1
+    fi
+done
+unset WASM_NOJIT
+
 echo "== wasm: WASI 0.1 subset (fd_write, clock, args, errors) in interpreter and JIT, exit code from proc_exit =="
 for mode in jit interp; do
     if [ $mode = interp ]; then export WASM_NOJIT=1; else unset WASM_NOJIT; fi

@@ -55,6 +55,9 @@ int main(void){
     CHECK(kfs_format(&dev,16)==0 && kfs_mounted());
     kfs_info_t in0; kfs_info(&in0);
     CHECK(put("/hello",100,3)==0 && same("/hello",100,3));
+    long writes_before = writes;
+    CHECK(kfs_write("/hello", buf, SIZE_MAX) == KFS_ERR_FBIG);
+    CHECK(writes == writes_before && same("/hello",100,3));
     CHECK(put("/empty",0,0)==0 && same("/empty",0,0));
     CHECK(put("/big",BIGF,4)==0 && same("/big",BIGF,4));
     CHECK(kfs_read("/big",4500000,buf,1000)==1000); for(int i=0;i<1000;i++) CHECK(buf[i]==pat(4,4500000+i));
