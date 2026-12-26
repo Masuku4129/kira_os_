@@ -86,4 +86,10 @@ int kira_smmu_v3_set_deny(struct kira_smmu *smmu, const struct kira_smmu_platfor
 int kira_smmu_v3_disable(struct kira_smmu *smmu,
                          const struct kira_smmu_platform *platform);
 
+/* Release control memory after a confirmed stop. This controller currently
+   has no DMA-domain attachment API. Keep devices quiesced and serialize
+   against all controller operations. The platform owns the MMIO mapping. */
+int kira_smmu_v3_release(struct kira_smmu *smmu,
+                         const struct kira_smmu_platform *platform);
+
 #endif

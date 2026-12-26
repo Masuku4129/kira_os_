@@ -166,14 +166,15 @@ def exercise_self_exit(g, result):
     result["self_exit"]["after"] = dict(zip(FIELDS, g.settled(baseline)))
 
 
-def exercise_cancel(g, result):
-    baseline = g.settled()
+def cancel_round(g):
     target, target_pid, _ = launch(g, CANCEL_MODULE)
     peer, peer_pid, peer_seed = launch(g, MODULE)
     if target_pid == peer_pid:
         raise RuntimeError("expected separate cancellation target and peer")
     requested = g.command(f"wasm-cancel {target_pid}")
     g.expect(rb"wasm-cancel: requested", requested)
+    if re.search(expected_done(peer_seed), g.data[peer:requested]):
+        raise RuntimeError("peer finished before the cancellation request")
     cancelled = int(g.expect(cleanup_pattern(target_pid, 130), target)[1])
     g.expect(expected_done(peer_seed), peer)
     survived = int(g.expect(cleanup_pattern(peer_pid, 0), peer)[1])
@@ -182,13 +183,30 @@ def exercise_cancel(g, result):
     again, again_pid, again_seed = launch(g, MODULE)
     g.expect(expected_done(again_seed), again)
     restarted = int(g.expect(cleanup_pattern(again_pid, 0), again)[1])
-    result["forced_cancel"] = {
+    return {
         "target": {"pid": target_pid, "code": 130, "pages": cancelled},
         "peer": {"pid": peer_pid, "code": 0, "pages": survived},
         "subsequent": {"pid": again_pid, "code": 0, "pages": restarted},
-        "baseline": dict(zip(FIELDS, baseline)),
-        "after": dict(zip(FIELDS, g.settled(baseline))),
     }
+
+
+def exercise_cancel(g, result):
+    before = g.settled()
+    warm = cancel_round(g)
+    baseline = g.settled()
+    # The kernel heap keeps one empty slab per size class. The first
+    # cancellation can populate one previously unused class (one 4 KiB page).
+    slab_delta = baseline[3] - before[3]
+    if (slab_delta not in (0, 1) or before[0] - baseline[0] != 4 * slab_delta
+            or baseline[1:3] != before[1:3] or baseline[4:] != before[4:]):
+        raise RuntimeError(f"unexpected cancellation warm-up delta: {before} -> {baseline}")
+    evidence = {"before": dict(zip(FIELDS, before)), "warm": warm,
+                "baseline": dict(zip(FIELDS, baseline)), "rounds": []}
+    result["forced_cancel"] = evidence
+    for _ in range(3):
+        case = cancel_round(g)
+        case["after"] = dict(zip(FIELDS, g.settled(baseline)))
+        evidence["rounds"].append(case)
 
 
 def run(a):

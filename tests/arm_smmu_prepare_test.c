@@ -364,6 +364,32 @@ int main(void)
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_MEMORY_FAILED);
     CHECK(!smmu.owner_platform && alloc_calls == 3 && free_calls == 3 && freed_pages == 11u);
 
+    /* Release transfers ownership only after the hardware confirms a stop. */
+    reset_test_platform(&smmu);
+    p = platform(); model = &smmu; ack_control = 1;
+    CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_OK);
+    struct kira_smmu_platform unrelated = p;
+    CHECK(kira_smmu_v3_release(&smmu, &unrelated) == KIRA_SMMU_INVALID);
+    ack_control = 0;
+    CHECK(kira_smmu_v3_release(&smmu, &p) == KIRA_SMMU_TIMEOUT);
+    CHECK(smmu.owner_platform == &p && smmu.cmdq_failed && free_calls == 0);
+    CHECK(*(uint64_t *)(registers_page + 0x80) != 0);
+    CHECK(*(uint64_t *)(registers_page + 0x90) != 0);
+    CHECK(*(uint64_t *)(registers_page + 0xa0) != 0);
+    ack_control = 1;
+    CHECK(kira_smmu_v3_release(&smmu, &p) == KIRA_SMMU_OK);
+    CHECK(free_calls == 3 && freed_pages == 11u && !smmu.owner_platform);
+    CHECK(*(uint64_t *)(registers_page + 0x80) == 0);
+    CHECK(*(uint64_t *)(registers_page + 0x90) == 0);
+    CHECK(*(uint64_t *)(registers_page + 0xa0) == 0);
+    CHECK(kira_smmu_v3_release(&smmu, &p) == KIRA_SMMU_INVALID && free_calls == 3);
+    CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_INVALID);
+    pool_used = 0; /* The model can hand out the released pages again. */
+    CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_release(&smmu, &p) == KIRA_SMMU_OK && free_calls == 6);
+
     puts("ARM SMMUv3 prepare: validation, stream table setup and allocation unwind passed");
     return 0;
 }

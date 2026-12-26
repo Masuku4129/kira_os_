@@ -560,3 +560,28 @@ int kira_smmu_v3_disable(struct kira_smmu *smmu,
     smmu->cmdq_failed = 0;
     return KIRA_SMMU_OK;
 }
+
+int kira_smmu_v3_release(struct kira_smmu *smmu,
+                         const struct kira_smmu_platform *platform)
+{
+    if (!platform || !platform->read_barrier || !platform->write_barrier)
+        return KIRA_SMMU_INVALID;
+
+    int rc = kira_smmu_v3_disable(smmu, platform);
+    if (rc != KIRA_SMMU_OK)
+        return rc;
+
+    smmu_write64(smmu->registers, SMMU_CMDQ_BASE, 0);
+    smmu_write64(smmu->registers, SMMU_EVTQ_BASE, 0);
+    smmu_write64(smmu->registers, SMMU_STRTAB_BASE, 0);
+    platform->write_barrier(platform->context);
+
+    platform->free_dma_pages(platform->context, smmu->evtq_allocation,
+                             smmu->evtq_allocation_physical, smmu->evtq_allocation_pages);
+    platform->free_dma_pages(platform->context, smmu->cmdq, smmu->cmdq_physical, 1);
+    platform->free_dma_pages(platform->context, smmu->stream_table_allocation,
+                             smmu->stream_table_allocation_physical,
+                             smmu->stream_table_allocation_pages);
+    smmu_zero_memory(smmu, sizeof(*smmu));
+    return KIRA_SMMU_OK;
+}
