@@ -13,7 +13,8 @@ static const char* g_path; static u8* g_data; static long g_len;
 static u8* g_arena; static u64 g_used;
 static void* k_heap_grow(u64 pages) { if (!g_arena) g_arena = calloc(64u << 20, 1); if (g_used + pages * 4096 > (64u << 20)) return 0; void* p = g_arena + g_used; g_used += pages * 4096; return p; }
 static i64 k_grant_name(char* b, u64 cap) { snprintf(b, cap, "%s", g_path); return (i64)strlen(b); }
-static i64 k_grant_size(void) { return g_len; }
+/* Advertise an extra byte to model a read that ends after a valid prefix. */
+static i64 k_grant_size(void) { return g_len + (getenv("WASM_HOST_SHORT_GRANT") != NULL); }
 /* Existing host tests boot the module without an operator data selection. */
 static i64 k_kvr_data_size(void) { return -100; }
 static i64 k_kvr_data_read(void* buf, u64 len, u64 off) { (void)buf; (void)len; (void)off; return -100; }
