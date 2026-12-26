@@ -44,11 +44,11 @@ struct kira_smmu {
     void *stream_table_allocation;
     uint64_t stream_table_allocation_physical;
     size_t stream_table_allocation_pages;
-    uint32_t stream_table_lock;
     /* Serializes CMDQ publication through matching CMD_SYNC completion. */
     uint32_t cmdq_lock;
     uint8_t cmdq_failed; /* No further publication until disable is confirmed. */
-    uint32_t stream_ids[8];
+    /* Protected by cmdq_lock. NULL means no requester owns this StreamID. */
+    const void *stream_owner[256];
 };
 
 enum kira_smmu_result {
@@ -81,6 +81,14 @@ int kira_smmu_v3_sync(struct kira_smmu *smmu,
    the SID and serialize controller enable/disable externally. */
 int kira_smmu_v3_set_deny(struct kira_smmu *smmu, const struct kira_smmu_platform *platform,
                           uint32_t sid, int valid);
+/* Reserve and publish a deny-only STE for an exact requester token. The
+   caller validates its PCI route beforehand and keeps the token alive until
+   confirmed revoke. Any failed fence after reservation retains ownership.
+   Serialize controller lifecycle externally, as for set_deny. */
+int kira_smmu_v3_claim_deny(struct kira_smmu *smmu, const struct kira_smmu_platform *platform,
+                           uint32_t sid, const void *requester);
+int kira_smmu_v3_revoke_deny(struct kira_smmu *smmu, const struct kira_smmu_platform *platform,
+                            uint32_t sid, const void *requester);
 /* The queue remains poisoned on timeout; retry until the stop is acknowledged.
    This operation never transfers ownership of controller allocations. */
 int kira_smmu_v3_disable(struct kira_smmu *smmu,
