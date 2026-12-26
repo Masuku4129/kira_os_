@@ -11,6 +11,7 @@ static uint64_t cur_sect = SECT;
 static uint8_t disk[MAXSECT * 512];
 static long budget = -1;       /* сколько записей ещё дойдёт до диска; -1 - без ограничений */
 static long writes;
+static int flushes_until_failure = -1;
 static int rd(blk_dev_t* d, uint64_t lba, uint32_t n, void* b){ (void)d; if(lba+n>cur_sect) return -1; memcpy(b, disk+lba*512, n*512); return 0; }
 static int wr(blk_dev_t* d, uint64_t lba, uint32_t n, const void* b){
     (void)d; if(lba+n>cur_sect) return -1;
@@ -21,7 +22,12 @@ static int wr(blk_dev_t* d, uint64_t lba, uint32_t n, const void* b){
     }
     return 0;
 }
-static int fl(blk_dev_t* d){ (void)d; return 0; }
+static int fl(blk_dev_t* d){
+    (void)d;
+    if (flushes_until_failure == 0) return -1;
+    if (flushes_until_failure > 0) flushes_until_failure--;
+    return 0;
+}
 static blk_dev_t dev = {"ram", SECT, rd, wr, fl, 0};
 static void set_size(uint64_t sect){ cur_sect = sect; dev.sectors = sect; }
 
@@ -97,6 +103,25 @@ int main(void){
     for(int i=0;i<n;i++){ snprintf(nm,sizeof nm,"/fill%d",i); CHECK(same(nm,30000,i)); }
     for(int i=0;i<n;i++){ snprintf(nm,sizeof nm,"/fill%d",i); CHECK(kfs_unlink(nm)==0); }
     CHECK(put("/again",30000,1)==0);
+
+    /* Model a flush error even though preceding sector writes reached media. */
+    for (int successful_flushes = 0; successful_flushes <= 1; ++successful_flushes) {
+        base_state();
+        flushes_until_failure = successful_flushes;
+        CHECK(put("/a",20000,11)==KFS_ERR_IO);
+        CHECK(!kfs_mounted());
+        long writes_after_failure = writes;
+        CHECK(put("/quarantined",20000,12)==KFS_ERR_IO);
+        CHECK(kfs_mkdir("/blocked")==KFS_ERR_IO);
+        CHECK(kfs_mount(&dev,16)==KFS_ERR_IO && !kfs_mounted());
+        CHECK(writes==writes_after_failure);
+        flushes_until_failure = -1;
+        CHECK(kfs_mount(&dev,16)==0 && kfs_mounted());
+        CHECK(successful_flushes ? same("/a",20000,11) : same("/a",6000,1));
+        CHECK(same("/d/b",50000,2));
+        CHECK(put("/after-flush",20000,12)==0 && same("/after-flush",20000,12));
+        CHECK(successful_flushes ? same("/a",20000,11) : same("/a",6000,1));
+    }
 
     /* обрыв питания на каждой записи каждой операции */
     int total_cases=0;

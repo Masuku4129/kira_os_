@@ -4,7 +4,7 @@
   tools/bsd_corpus.py fetch [DIR]     скачать и проверить (по умолчанию build-bsd/corpus)
   tools/bsd_corpus.py pin [КОММИТ]    пересчитать хеши по коммиту и переписать manifest.txt (для обновления корпуса)
 Формат manifest.txt:  commit <sha1>  /  set <имя> <описание>  /  file <набор> <путь относительно sys/> <sha256>"""
-import hashlib, os, sys, urllib.request
+import hashlib, os, sys, time, urllib.error, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MANIFEST = os.path.join(ROOT, 'drivers', 'bsdcorpus', 'manifest.txt')
@@ -21,7 +21,17 @@ def read_manifest():
     return commit, sets, files
 
 def get(commit, path):
-    with urllib.request.urlopen(RAW % (commit, path), timeout=60) as r: return r.read()
+    delays = (1, 3, 7, 15, 0)
+    for delay in delays:
+        try:
+            with urllib.request.urlopen(RAW % (commit, path), timeout=60) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if not delay or error.code not in (429, 500, 502, 503, 504):
+                raise
+            error.close()
+            time.sleep(delay)
+    raise AssertionError("unreachable retry loop")
 
 def fetch(dest):
     commit, sets, files = read_manifest(); bad = 0

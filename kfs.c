@@ -74,7 +74,7 @@ typedef struct { uint32_t ino; char name[DIRENT_SIZE - 4]; } dirent_t;
 static struct {
     blk_dev_t* dev;
     uint64_t base;
-    int mounted;
+    int mounted, flush_failed;
     uint32_t total_blocks, inode_count, data_start, next;
     iext_t ext[NEXT];
     uint32_t free_blocks, free_inodes, hint, ihint, repaired;
@@ -90,8 +90,26 @@ static struct {
 /* --- сектора --- */
 
 static int rd(uint64_t sec, uint32_t n, void* b) { return fs.dev->read(fs.dev, fs.base + sec, n, b) == 0 ? 0 : KFS_ERR_IO; }
-static int wr(uint64_t sec, uint32_t n, const void* b) { return fs.dev->write(fs.dev, fs.base + sec, n, b) == 0 ? 0 : KFS_ERR_IO; }
-static int flush(void) { return fs.dev->flush ? (fs.dev->flush(fs.dev) == 0 ? 0 : KFS_ERR_IO) : 0; }
+static int wr(uint64_t sec, uint32_t n, const void* b) {
+    if (fs.flush_failed) return KFS_ERR_IO;
+    return fs.dev->write(fs.dev, fs.base + sec, n, b) == 0 ? 0 : KFS_ERR_IO;
+}
+static int flush(void) {
+    if (fs.flush_failed) return KFS_ERR_IO;
+    if (!fs.dev->flush || fs.dev->flush(fs.dev) == 0) return 0;
+    /* Metadata may already be durable. Do not reuse blocks from a rollback
+       based only on the failed acknowledgement. Rebuild ownership on mount. */
+    fs.flush_failed = 1;
+    fs.mounted = 0;
+    return KFS_ERR_IO;
+}
+
+static int recover_flush(blk_dev_t* dev) {
+    if (!fs.flush_failed) return 0;
+    if (dev == fs.dev && (!dev->flush || dev->flush(dev) != 0)) return KFS_ERR_IO;
+    fs.flush_failed = 0;
+    return 0;
+}
 static int rd_block(uint32_t b, void* buf) { return rd((uint64_t)b * SPB, SPB, buf); }
 static int wr_block(uint32_t b, const void* buf) {
     if (b == fs.pc_no) fs.pc_no = 0;                              /* кэш указателей больше не верен */
@@ -461,6 +479,7 @@ static int next_comp(const char** p, char* name) {
 }
 
 static int resolve(const char* path, uint32_t* parent, char* leaf, uint32_t* ino) {
+    if (fs.flush_failed) return KFS_ERR_IO;
     if (!fs.mounted) return KFS_ERR_NOFS;
     if (!path || path[0] != '/') return KFS_ERR_INVAL;
     uint32_t cur = ROOT;
@@ -711,6 +730,7 @@ static int kfs_mount_impl(blk_dev_t* dev, uint64_t base) {
     fs.mounted = 0;
     release_mem();
     if (!dev) return KFS_ERR_NOFS;
+    if (recover_flush(dev)) return KFS_ERR_IO;
     super_t sb;
     int r = read_super(dev, base, &sb);
     if (r) return r;
@@ -734,7 +754,7 @@ static int kfs_mount_impl(blk_dev_t* dev, uint64_t base) {
     if ((r = grow_volume())) { release_mem(); return r; }
     fs.mounted = 1;
     if (fs.free_inodes < fs.inode_count / 8 + 16) grow_inodes();    /* запас инодов заранее, если есть место */
-    return 0;
+    return fs.flush_failed ? KFS_ERR_IO : 0;
 }
 
 static int kfs_format_impl(blk_dev_t* dev, uint64_t base) {
@@ -742,6 +762,7 @@ static int kfs_format_impl(blk_dev_t* dev, uint64_t base) {
     uint64_t blocks = (dev->sectors - base) / SPB;
     if (blocks > 0xFFFFFFFFull) blocks = 0xFFFFFFFFull;
     if (blocks < 16) return KFS_ERR_NOSPC;
+    if (recover_flush(dev)) return KFS_ERR_IO;
     /* иноды: по одному на 32 КБ тома, от 64 до 65536 для начала - дальше таблица растёт сама */
     uint64_t inodes = blocks / 8;
     if (inodes > 65536) inodes = 65536;

@@ -185,6 +185,20 @@ int main(void) {
     CHECK(last_code == -1 && admitted_stack && !stack_frees);
     free(admitted_stack); admitted_stack = NULL; stack_frees++;
     disposed(18, 1, 1);
+    reset(NONE);
+    int cancel_pid = launch();
+    CHECK(cancel_pid > next_pid && proc_cancel_wasm((uint32_t)next_pid) == -1);
+    proc_t* cancel_target = worker.proc;
+    cancel_target->name[0] = 'n';
+    CHECK(proc_cancel_wasm((uint32_t)cancel_pid) == -1 && !wake_calls && !cancel_target->dying);
+    cancel_target->name[0] = 'w';
+    CHECK(proc_cancel_wasm((uint32_t)cancel_pid) == 0 && wake_calls == 1);
+    CHECK(proc_cancel_wasm((uint32_t)cancel_pid) == -1 && wake_calls == 1);
+    if (!setjmp(escaped)) proc_exit(9);
+    CHECK(last_code == PROC_WASM_CANCELLED && admitted_stack && !stack_frees);
+    free(admitted_stack); admitted_stack = NULL; stack_frees++;
+    disposed(18, 1, 1);
+
     kfree(procs);
     puts("ELF first handoff: ordinary rollback, ownership, natural exit and trusted first reason PASS");
     return 0;

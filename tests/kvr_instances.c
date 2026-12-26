@@ -21,7 +21,9 @@ int kmain(void)
     scratch = seed ^ 0xD1B54A32D192ED03ull;
     put_hex(begin + 11, seed);
     kw_write(begin, sizeof begin - 1);
-#ifdef KVR_SELF_EXIT
+#if defined(KVR_CANCEL_WAIT)
+    for (;;) kw_sleep(1000);
+#elif defined(KVR_SELF_EXIT)
     char intent[] = "kvr: self-exit=0000000000000000 code=7\n";
     kw_sleep(300);
     put_hex(intent + 15, seed);

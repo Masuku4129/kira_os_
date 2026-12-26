@@ -24,6 +24,13 @@ void smp_describe(void (*out)(const char*)) { out("smp stub\n"); }
 int smp_selftest_start(void) { return -1; }
 char kernel_start[4096];
 unsigned smp_online(void) { return 4; }
+static unsigned cancel_calls;
+static uint32_t cancelled_pid;
+int proc_cancel_wasm(uint32_t pid) {
+    ++cancel_calls;
+    cancelled_pid = pid;
+    return pid == 41u ? 0 : -1;
+}
 unsigned proc_limit(void) { return 8; }
 int smp_crash_test(unsigned mode, unsigned cpu) { (void)mode; (void)cpu; return -1; }
 #define CHECK(c) do{ if(!(c)){ printf("FAIL line %d: %s\n",__LINE__,#c); exit(1);} }while(0)
@@ -383,6 +390,16 @@ int main(void) {
           !strcmp(selected_data, "/data/sample.txt"));
     reset(); feed("wasm-data /wasm/read.wasm\n");
     CHECK(data_requests == 1 && has("usage: wasm-data"));
+    reset(); feed("wasm-cancel 41\n");
+    CHECK(cancel_calls == 1 && cancelled_pid == 41u && has("wasm-cancel: requested"));
+    reset(); feed("wasm-cancel 4294967295\n");
+    CHECK(cancel_calls == 2 && cancelled_pid == UINT32_MAX && has("no active WASM instance"));
+    reset(); feed("wasm-cancel 4294967296\n");
+    CHECK(cancel_calls == 2 && has("usage: wasm-cancel"));
+    reset(); feed("wasm-cancel 41 42\n");
+    CHECK(cancel_calls == 2 && has("usage: wasm-cancel"));
+    reset(); feed("wasm-cancel 0\n");
+    CHECK(cancel_calls == 2 && has("usage: wasm-cancel"));
     /* каждая команда и каждый псевдоним из help находятся в таблице и выполняются (опасные тесты, останавливающие систему, пропускаются) */
     {
         static char helptext[16384];

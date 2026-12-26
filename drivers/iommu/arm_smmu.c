@@ -62,6 +62,7 @@
 #define SMMU_STE_DENY_VALID  1ull /* V=1, Config=0b000 (no translation or bypass). */
 
 #define SMMU_QUEUE_LOG2      8u
+#define SMMU_CONTROL_ADDR_LIMIT (UINT64_C(1) << 52)
 #define SMMU_QUEUE_BASE_ADDR_MASK 0x000fffffffffffe0ull
 #define SMMU_STRTAB_BASE_ADDR_MASK 0x000fffffffffffc0ull
 #define SMMU_IDR1_CMDQS_SHIFT 21u
@@ -139,7 +140,8 @@ static int smmu_alloc_queue(
     aligned_physical = (*allocation_physical + alignment - 1u) &
                        ~((uint64_t)alignment - 1u);
     offset = (size_t)(aligned_physical - *allocation_physical);
-    if (offset + queue_bytes > allocation_pages * SMMU_PAGE_SIZE) {
+    if (offset + queue_bytes > allocation_pages * SMMU_PAGE_SIZE ||
+        aligned_physical > SMMU_CONTROL_ADDR_LIMIT - queue_bytes) {
         platform->free_dma_pages(platform->context, *allocation,
                                  *allocation_physical, allocation_pages);
         *allocation = 0;
@@ -262,7 +264,8 @@ int kira_smmu_v3_prepare(struct kira_smmu *smmu, uint64_t physical_base,
         size_t offset = (size_t)(aligned_physical -
                                  smmu->stream_table_allocation_physical);
         if (offset + SMMU_STRTAB_BYTES >
-            SMMU_STRTAB_ALLOC_PAGES * SMMU_PAGE_SIZE) {
+                SMMU_STRTAB_ALLOC_PAGES * SMMU_PAGE_SIZE ||
+            aligned_physical > SMMU_CONTROL_ADDR_LIMIT - SMMU_STRTAB_BYTES) {
             platform->free_dma_pages(platform->context,
                                      smmu->stream_table_allocation,
                                      smmu->stream_table_allocation_physical,
@@ -555,5 +558,30 @@ int kira_smmu_v3_disable(struct kira_smmu *smmu,
 
     smmu->enabled = 0;
     smmu->cmdq_failed = 0;
+    return KIRA_SMMU_OK;
+}
+
+int kira_smmu_v3_release(struct kira_smmu *smmu,
+                         const struct kira_smmu_platform *platform)
+{
+    if (!platform || !platform->read_barrier || !platform->write_barrier)
+        return KIRA_SMMU_INVALID;
+
+    int rc = kira_smmu_v3_disable(smmu, platform);
+    if (rc != KIRA_SMMU_OK)
+        return rc;
+
+    smmu_write64(smmu->registers, SMMU_CMDQ_BASE, 0);
+    smmu_write64(smmu->registers, SMMU_EVTQ_BASE, 0);
+    smmu_write64(smmu->registers, SMMU_STRTAB_BASE, 0);
+    platform->write_barrier(platform->context);
+
+    platform->free_dma_pages(platform->context, smmu->evtq_allocation,
+                             smmu->evtq_allocation_physical, smmu->evtq_allocation_pages);
+    platform->free_dma_pages(platform->context, smmu->cmdq, smmu->cmdq_physical, 1);
+    platform->free_dma_pages(platform->context, smmu->stream_table_allocation,
+                             smmu->stream_table_allocation_physical,
+                             smmu->stream_table_allocation_pages);
+    smmu_zero_memory(smmu, sizeof(*smmu));
     return KIRA_SMMU_OK;
 }

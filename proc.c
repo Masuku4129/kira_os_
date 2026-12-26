@@ -491,13 +491,16 @@ static void proc_mark_dying_locked(proc_t* p, int code, int killed_by_mind) {
 }
 
 /* Existing trusted in-kernel stop, only of an admitted process. */
-int proc_kill(uint32_t pid) {
+static int proc_stop(uint32_t pid, int wasm_only) {
     uint64_t f = spin_lock_irqsave(&proc_lock);
     proc_t* target = 0;
     for (unsigned i = 0; i < max_procs; i++) {
         proc_t* p = &procs[i];
         if (p->phase != PROC_READY || p->pid != pid) continue;
-        proc_mark_dying_locked(p, -1, 1);
+        if (wasm_only && (p->name[0] != 'w' || p->name[1] != 'a' ||
+                          p->name[2] != 's' || p->name[3] != 'm' || p->name[4] ||
+                          __atomic_load_n(&p->dying, __ATOMIC_RELAXED))) break;
+        proc_mark_dying_locked(p, wasm_only ? PROC_WASM_CANCELLED : -1, !wasm_only);
         target = p;
         break;
     }
@@ -506,6 +509,9 @@ int proc_kill(uint32_t pid) {
     sched_wake_proc_pid(target, pid);
     return 0;
 }
+
+int proc_kill(uint32_t pid) { return proc_stop(pid, 0); }
+int proc_cancel_wasm(uint32_t pid) { return proc_stop(pid, 1); }
 
 uint32_t proc_alive_count(void) {
     /* Keep the established slot-occupancy accounting, not a READY-only count. */

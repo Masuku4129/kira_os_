@@ -101,6 +101,18 @@ void smoke_main(void) {
         used != owned_pages || releases) {
         uart("SMMU restart or second deny lifecycle FAIL\n"); finish();
     }
+    if (kira_smmu_v3_enable(&smmu, &p) ||
+        kira_smmu_v3_release(&smmu, &p) || releases != 3 ||
+        smmu.owner_platform || kira_smmu_v3_sync(&smmu, &p) != KIRA_SMMU_INVALID) {
+        uart("SMMU control memory release FAIL\n"); finish();
+    }
+    used = 0; /* Recycle the entire private arena only after all three frees. */
+    if (kira_smmu_v3_prepare(&smmu, 0x09050000u, &p) ||
+        kira_smmu_v3_enable(&smmu, &p) || kira_smmu_v3_sync(&smmu, &p) ||
+        kira_smmu_v3_release(&smmu, &p) || releases != 6) {
+        uart("SMMU reprepare after release FAIL\n"); finish();
+    }
+    uart("SMMUv3 QEMU: released control memory and reused arena PASS\n");
     uart("SMMUv3 QEMU: disabled queue stayed idle; restart preserved revoked entry PASS\n");
     finish();
 }

@@ -508,6 +508,22 @@ static void cmd_wasm_timeout(const char* a) {
 usage:
     uart_print("usage: wasm-timeout 1..60000 /path/module.wasm\n");
 }
+static void cmd_wasm_cancel(const char* a) {
+    uint32_t pid = 0;
+    while (*a == ' ') ++a;
+    while (*a >= '0' && *a <= '9') {
+        uint32_t digit = (uint32_t)(*a++ - '0');
+        if (pid > (UINT32_MAX - digit) / 10u) goto usage;
+        pid = pid * 10u + digit;
+    }
+    while (*a == ' ') ++a;
+    if (!pid || *a) goto usage;
+    if (proc_cancel_wasm(pid) == 0) uart_print("wasm-cancel: requested\n");
+    else uart_print("wasm-cancel: no active WASM instance with this PID\n");
+    return;
+usage:
+    uart_print("usage: wasm-cancel PID\n");
+}
 static void cmd_wasm_data(const char* a) {
     char module[128];
     unsigned n = 0;
@@ -800,6 +816,7 @@ static const cmd_t cmds[] = {
     { "screenmode",0,   "разрешение на VirtIO: screenmode 1024x768 | 1280x800 | keep | revert", cmd_screenmode },
     { "wasm",      0,   "wasm /путь.wasm: программа WebAssembly (один файл для x86-64 и ARM64; модули в /wasm)", cmd_wasm },
     { "wasm-timeout", 0, "wasm-timeout МС /путь.wasm: добровольный лимит времени выполнения", cmd_wasm_timeout },
+    { "wasm-cancel", 0, "wasm-cancel PID: завершить один экземпляр WASM", cmd_wasm_cancel },
     { "wasm-data",  0, "wasm-data /модуль.wasm /data/файл: один выбранный вход только на чтение", cmd_wasm_data },
     { "view",      0,   "view /путь: просмотр файла (текст, PNG, BMP, PPM, двоичный) - как двойной щелчок в Проводнике", cmd_view },
     { "paint",     'b', "приложение Ring 3: холст (мышь, клавиши 1-8, c - очистить)", cmd_paint },

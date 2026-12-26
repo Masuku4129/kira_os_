@@ -66,6 +66,9 @@ typedef struct { uint32_t pid; char name[16]; uint32_t threads; uint32_t heap_kb
 unsigned proc_stats(proc_stat_t* out, unsigned max);
 uint32_t proc_faults_total(void);
 int      proc_kill(uint32_t pid);
+/* Trusted operator request. Select a live WASM instance under proc_lock. */
+#define PROC_WASM_CANCELLED 130
+int      proc_cancel_wasm(uint32_t pid);
 void     proc_set_heap_restrict(int level);
 void     proc_count_syscall(void);                            /* из обработчика системного вызова */
 

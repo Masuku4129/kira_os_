@@ -19,13 +19,16 @@ STEP = 0x9E3779B97F4A7C15
 MASK = (1 << 64) - 1
 MODULE = "/wasm/kvrtwin.wasm"
 EXIT_MODULE = "/wasm/kvrexit.wasm"
+CANCEL_MODULE = "/wasm/kvrcancel.wasm"
 INTENT = rb"kvr: self-exit=([0-9a-f]{16}) code=7"
 
 
-def build(out, name="kvrtwin", self_exit=False):
+def build(out, name="kvrtwin", *, self_exit=False, cancel_wait=False):
     obj = out / (name + ".o")
     wasm = out / (name + ".wasm")
     flags = ["-DKVR_SELF_EXIT"] if self_exit else []
+    if cancel_wait:
+        flags.append("-DKVR_CANCEL_WAIT")
     subprocess.run(["clang", "--target=wasm32", "-O2", "-ffreestanding", "-fno-builtin",
                     *flags, "-I", ROOT / "userland/wasm", "-c",
                     ROOT / "tests/kvr_instances.c", "-o", obj], check=True)
@@ -163,6 +166,49 @@ def exercise_self_exit(g, result):
     result["self_exit"]["after"] = dict(zip(FIELDS, g.settled(baseline)))
 
 
+def cancel_round(g):
+    target, target_pid, _ = launch(g, CANCEL_MODULE)
+    peer, peer_pid, peer_seed = launch(g, MODULE)
+    if target_pid == peer_pid:
+        raise RuntimeError("expected separate cancellation target and peer")
+    requested = g.command(f"wasm-cancel {target_pid}")
+    g.expect(rb"wasm-cancel: requested", requested)
+    if re.search(expected_done(peer_seed), g.data[peer:requested]):
+        raise RuntimeError("peer finished before the cancellation request")
+    cancelled = int(g.expect(cleanup_pattern(target_pid, 130), target)[1])
+    g.expect(expected_done(peer_seed), peer)
+    survived = int(g.expect(cleanup_pattern(peer_pid, 0), peer)[1])
+    refused = g.command(f"wasm-cancel {target_pid}")
+    g.expect(rb"wasm-cancel: no active WASM instance with this PID", refused)
+    again, again_pid, again_seed = launch(g, MODULE)
+    g.expect(expected_done(again_seed), again)
+    restarted = int(g.expect(cleanup_pattern(again_pid, 0), again)[1])
+    return {
+        "target": {"pid": target_pid, "code": 130, "pages": cancelled},
+        "peer": {"pid": peer_pid, "code": 0, "pages": survived},
+        "subsequent": {"pid": again_pid, "code": 0, "pages": restarted},
+    }
+
+
+def exercise_cancel(g, result):
+    before = g.settled()
+    warm = cancel_round(g)
+    baseline = g.settled()
+    # The kernel heap keeps one empty slab per size class. The first
+    # cancellation can populate one previously unused class (one 4 KiB page).
+    slab_delta = baseline[3] - before[3]
+    if (slab_delta not in (0, 1) or before[0] - baseline[0] != 4 * slab_delta
+            or baseline[1:3] != before[1:3] or baseline[4:] != before[4:]):
+        raise RuntimeError(f"unexpected cancellation warm-up delta: {before} -> {baseline}")
+    evidence = {"before": dict(zip(FIELDS, before)), "warm": warm,
+                "baseline": dict(zip(FIELDS, baseline)), "rounds": []}
+    result["forced_cancel"] = evidence
+    for _ in range(3):
+        case = cancel_round(g)
+        case["after"] = dict(zip(FIELDS, g.settled(baseline)))
+        evidence["rounds"].append(case)
+
+
 def run(a):
     a.out.mkdir(parents=True, exist_ok=True)
     disk = a.out / "work.disk"
@@ -172,9 +218,12 @@ def run(a):
         result["module_sha256"] = hashlib.sha256(wasm.read_bytes()).hexdigest()
         exit_wasm = build(a.out, "kvrexit", self_exit=True)
         result["self_exit_module_sha256"] = hashlib.sha256(exit_wasm.read_bytes()).hexdigest()
+        cancel_wasm = build(a.out, "kvrcancel", cancel_wait=True)
+        result["cancel_module_sha256"] = hashlib.sha256(cancel_wasm.read_bytes()).hexdigest()
         shutil.copyfile(a.disk, disk)
         subprocess.run([a.kfstool, disk, "put", MODULE, wasm], check=True)
         subprocess.run([a.kfstool, disk, "put", EXIT_MODULE, exit_wasm], check=True)
+        subprocess.run([a.kfstool, disk, "put", CANCEL_MODULE, cancel_wasm], check=True)
         args = (["qemu-system-x86_64", "-machine", "q35,accel=tcg", "-vga", "std",
                  "-boot", "order=d", "-cdrom", str(a.image)] if a.arch == "x86" else
                 ["qemu-system-aarch64", "-machine", "virt,gic-version=3,accel=tcg",
@@ -190,6 +239,7 @@ def run(a):
                     guest = Guest(process, serial)
                     exercise(guest, result)
                     exercise_self_exit(guest, result)
+                    exercise_cancel(guest, result)
                     result["ok"] = True
                 finally:
                     if process.poll() is None:
