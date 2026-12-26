@@ -62,6 +62,7 @@
 #define SMMU_STE_DENY_VALID  1ull /* V=1, Config=0b000 (no translation or bypass). */
 
 #define SMMU_QUEUE_LOG2      8u
+#define SMMU_CONTROL_ADDR_LIMIT (UINT64_C(1) << 52)
 #define SMMU_QUEUE_BASE_ADDR_MASK 0x000fffffffffffe0ull
 #define SMMU_STRTAB_BASE_ADDR_MASK 0x000fffffffffffc0ull
 #define SMMU_IDR1_CMDQS_SHIFT 21u
@@ -139,7 +140,8 @@ static int smmu_alloc_queue(
     aligned_physical = (*allocation_physical + alignment - 1u) &
                        ~((uint64_t)alignment - 1u);
     offset = (size_t)(aligned_physical - *allocation_physical);
-    if (offset + queue_bytes > allocation_pages * SMMU_PAGE_SIZE) {
+    if (offset + queue_bytes > allocation_pages * SMMU_PAGE_SIZE ||
+        aligned_physical > SMMU_CONTROL_ADDR_LIMIT - queue_bytes) {
         platform->free_dma_pages(platform->context, *allocation,
                                  *allocation_physical, allocation_pages);
         *allocation = 0;
@@ -262,7 +264,8 @@ int kira_smmu_v3_prepare(struct kira_smmu *smmu, uint64_t physical_base,
         size_t offset = (size_t)(aligned_physical -
                                  smmu->stream_table_allocation_physical);
         if (offset + SMMU_STRTAB_BYTES >
-            SMMU_STRTAB_ALLOC_PAGES * SMMU_PAGE_SIZE) {
+                SMMU_STRTAB_ALLOC_PAGES * SMMU_PAGE_SIZE ||
+            aligned_physical > SMMU_CONTROL_ADDR_LIMIT - SMMU_STRTAB_BYTES) {
             platform->free_dma_pages(platform->context,
                                      smmu->stream_table_allocation,
                                      smmu->stream_table_allocation_physical,
