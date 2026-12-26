@@ -1189,7 +1189,16 @@ int umain(void) {
     vs = (u64*)alloc(8ull * VSTK);
     if (!buf || !vs) { say("wasm: no memory\n"); return 1; }
     u64 got = 0;
-    while (got < (u64)sz) { i64 r = k_grant_read(buf + got, (u64)sz - got > 65536 ? 65536 : (u64)sz - got, got); if (r <= 0) break; got += (u64)r; }
+    while (got < (u64)sz) {
+        u64 chunk = (u64)sz - got;
+        if (chunk > 65536) chunk = 65536;
+        i64 r = k_grant_read(buf + got, chunk, got);
+        if (r <= 0 || (u64)r > chunk) {
+            say("wasm: incomplete module read\n");
+            return 1;
+        }
+        got += (u64)r;
+    }
     mod = buf; modlen = (u32)got;
     if (load() == 0) {
         say("wasm: "); say(path); say(" - "); say_u(nfuncs - nimports); say(" functions, "); say_u(nimports); say(" imports, memory ");
