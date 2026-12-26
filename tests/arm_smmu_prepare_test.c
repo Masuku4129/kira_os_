@@ -364,6 +364,35 @@ int main(void)
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_MEMORY_FAILED);
     CHECK(!smmu.owner_platform && alloc_calls == 3 && free_calls == 3 && freed_pages == 11u);
 
+    /* A failed fence cannot transfer an owned StreamID to another requester. */
+    reset_test_platform(&smmu);
+    p = platform(); model = &smmu; ack_control = 1; test_sid = 13;
+    unsigned first_requester = 0, second_requester = 0;
+    CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_claim_deny(&smmu, &p, 13, &first_requester) == KIRA_SMMU_OK);
+    unsigned commands_before = smmu.cmdq_producer;
+    CHECK(kira_smmu_v3_claim_deny(&smmu, &p, 13, &second_requester) == KIRA_SMMU_BUSY);
+    CHECK(kira_smmu_v3_claim_deny(&smmu, &p, 14, &first_requester) == KIRA_SMMU_BUSY);
+    CHECK(kira_smmu_v3_revoke_deny(&smmu, &p, 13, &second_requester) == KIRA_SMMU_BUSY);
+    CHECK(kira_smmu_v3_set_deny(&smmu, &p, 13, 0) == KIRA_SMMU_BUSY);
+    CHECK(kira_smmu_v3_release(&smmu, &p) == KIRA_SMMU_BUSY);
+    CHECK(smmu.cmdq_producer == commands_before && free_calls == 0 && deny_seen == 1);
+
+    stall_sync_after_cfgi = seen_cfgi + 1u;
+    CHECK(kira_smmu_v3_revoke_deny(&smmu, &p, 13, &first_requester) == KIRA_SMMU_TIMEOUT);
+    CHECK(smmu.stream_owner[13] == &first_requester && deny_seen == 0);
+    CHECK(kira_smmu_v3_disable(&smmu, &p) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_release(&smmu, &p) == KIRA_SMMU_BUSY && free_calls == 0);
+    stall_sync_after_cfgi = 0;
+    CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_claim_deny(&smmu, &p, 13, &second_requester) == KIRA_SMMU_BUSY);
+    CHECK(kira_smmu_v3_revoke_deny(&smmu, &p, 13, &first_requester) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_claim_deny(&smmu, &p, 13, &second_requester) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_revoke_deny(&smmu, &p, 13, &second_requester) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_release(&smmu, &p) == KIRA_SMMU_OK && free_calls == 3);
+    puts("arm_smmu: requester ownership survives timeout until fenced revoke (PASS)");
+
     /* Release transfers ownership only after the hardware confirms a stop. */
     reset_test_platform(&smmu);
     p = platform(); model = &smmu; ack_control = 1;

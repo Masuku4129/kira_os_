@@ -216,11 +216,10 @@ int kira_smmu_v3_prepare(struct kira_smmu *smmu, uint64_t physical_base,
     smmu->stream_table_allocation = 0;
     smmu->stream_table_allocation_physical = 0;
     smmu->stream_table_allocation_pages = 0;
-    smmu->stream_table_lock = 0;
     smmu->cmdq_lock = 0;
     smmu->cmdq_failed = 0;
-    for (uint32_t i = 0; i < 8; ++i)
-        smmu->stream_ids[i] = 0;
+    for (uint32_t i = 0; i < SMMU_STRTAB_ENTRIES; ++i)
+        smmu->stream_owner[i] = 0;
     /* Start from an unallocated queue state; every failure path can unwind. */
     smmu->cmdq = 0;
     smmu->cmdq_physical = 0;
@@ -432,8 +431,8 @@ int kira_smmu_v3_sync(struct kira_smmu *smmu, const struct kira_smmu_platform *p
     return smmu_usable_queue(smmu, platform) ? smmu_cmd_sync(smmu, platform) : KIRA_SMMU_INVALID;
 }
 
-int kira_smmu_v3_set_deny(struct kira_smmu *smmu, const struct kira_smmu_platform *platform,
-                          uint32_t sid, int valid)
+static int smmu_set_deny(struct kira_smmu *smmu, const struct kira_smmu_platform *platform,
+                         uint32_t sid, int valid, const void *requester)
 {
     if (!smmu_usable_queue(smmu, platform) || !smmu->stream_table ||
         sid >= smmu->stream_id_limit || (valid != 0 && valid != 1))
@@ -443,12 +442,25 @@ int kira_smmu_v3_set_deny(struct kira_smmu *smmu, const struct kira_smmu_platfor
 
     int rc = KIRA_SMMU_HARDWARE_ERROR;
     if (smmu->cmdq_failed) goto done;
+    const void *owner = smmu->stream_owner[sid];
+    rc = KIRA_SMMU_BUSY;
+    if (owner && owner != requester) goto done;
+    rc = KIRA_SMMU_INVALID;
+    if (requester && !valid && owner != requester) goto done;
     uint64_t *ste = (uint64_t *)smmu->stream_table + 8u * sid;
     uint64_t old = ste[0], wanted = valid ? SMMU_STE_DENY_VALID : 0;
     uint64_t cfg = SMMU_CMD_CFGI_STE | (uint64_t)sid << 32;
     rc = KIRA_SMMU_INVALID;
     if (old & ~SMMU_STE_DENY_VALID) goto done;
     for (unsigned i = 1; i < 8; ++i) if (ste[i]) goto done;
+
+    if (requester && valid && !owner) {
+        rc = KIRA_SMMU_BUSY;
+        if (old) goto done;
+        for (uint32_t i = 0; i < smmu->stream_id_limit; ++i)
+            if (smmu->stream_owner[i] == requester) goto done;
+        smmu->stream_owner[sid] = requester;
+    }
 
     /* IHI 0070 G.b §§3.21.4 and 4.3.1: complete invalidation before
        publishing a valid entry, and fence again after the V-bit update. */
@@ -463,9 +475,30 @@ int kira_smmu_v3_set_deny(struct kira_smmu *smmu, const struct kira_smmu_platfor
         platform->write_barrier(platform->context);
     }
     rc = smmu_cmd_transaction(smmu, platform, cfg, SMMU_CFGI_STE_LEAF);
+    if (!rc && requester && !valid) smmu->stream_owner[sid] = 0;
 done:
     __atomic_store_n(&smmu->cmdq_lock, 0, __ATOMIC_RELEASE);
     return rc;
+}
+
+int kira_smmu_v3_set_deny(struct kira_smmu *smmu, const struct kira_smmu_platform *platform,
+                          uint32_t sid, int valid)
+{
+    return smmu_set_deny(smmu, platform, sid, valid, 0);
+}
+
+int kira_smmu_v3_claim_deny(struct kira_smmu *smmu, const struct kira_smmu_platform *platform,
+                           uint32_t sid, const void *requester)
+{
+    if (!requester) return KIRA_SMMU_INVALID;
+    return smmu_set_deny(smmu, platform, sid, 1, requester);
+}
+
+int kira_smmu_v3_revoke_deny(struct kira_smmu *smmu, const struct kira_smmu_platform *platform,
+                            uint32_t sid, const void *requester)
+{
+    if (!requester) return KIRA_SMMU_INVALID;
+    return smmu_set_deny(smmu, platform, sid, 0, requester);
 }
 
 int kira_smmu_v3_enable(struct kira_smmu *smmu,
@@ -566,6 +599,10 @@ int kira_smmu_v3_release(struct kira_smmu *smmu,
 {
     if (!platform || !platform->read_barrier || !platform->write_barrier)
         return KIRA_SMMU_INVALID;
+
+    if (!smmu || smmu->owner_platform != platform) return KIRA_SMMU_INVALID;
+    for (uint32_t sid = 0; sid < smmu->stream_id_limit; ++sid)
+        if (smmu->stream_owner[sid]) return KIRA_SMMU_BUSY;
 
     int rc = kira_smmu_v3_disable(smmu, platform);
     if (rc != KIRA_SMMU_OK)
