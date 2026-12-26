@@ -11,7 +11,7 @@ static _Alignas(PAGE) uint8_t registers_page[2u * PAGE];
 static _Alignas(PAGE) uint8_t dma_pool[12u * PAGE];
 static unsigned read_barrier_calls, write_barrier_calls;
 static unsigned alloc_calls, free_calls, clean_calls, map_calls;
-static unsigned fail_alloc_at, misalign_alloc_at;
+static unsigned fail_alloc_at, misalign_alloc_at, high_alloc_at;
 static size_t freed_pages, pool_used;
 static uint64_t next_physical;
 static struct kira_smmu *model;
@@ -66,6 +66,8 @@ static void *test_alloc_dma_pages(void *context, size_t pages, uint64_t *physica
         return 0;
     pool_used += pages * PAGE;
     *physical = next_physical + offset;
+    if (alloc_calls == high_alloc_at)
+        *physical |= UINT64_C(1) << 52;
     if (alloc_calls == misalign_alloc_at)
         ++*physical;
     return dma_pool + offset;
@@ -97,7 +99,7 @@ static void reset_test_platform(struct kira_smmu *smmu)
     memset(registers_page, 0, sizeof(registers_page));
     memset(dma_pool, 0xa5, sizeof(dma_pool));
     alloc_calls = free_calls = clean_calls = map_calls = 0;
-    fail_alloc_at = misalign_alloc_at = 0;
+    fail_alloc_at = misalign_alloc_at = high_alloc_at = 0;
     model = 0;
     ack_control = stall_cmd = error_cmd = seen_sync = wrong_cmd = 0;
     seen_cfgi = test_sid = stall_sync_after_cfgi = 0;
@@ -332,6 +334,35 @@ int main(void)
     CHECK(!smmu.owner_platform);
     CHECK(alloc_calls == 1 && free_calls == 1 && freed_pages == 7u);
     CHECK(smmu.stream_table == 0);
+
+    /* No masked/truncated address may be published for any control buffer. */
+    const size_t expected_freed_pages[] = {7u, 8u, 11u};
+    for (unsigned allocation = 1; allocation <= 3; ++allocation) {
+        reset_test_platform(&smmu);
+        p = platform();
+        high_alloc_at = allocation;
+        CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_MEMORY_FAILED);
+        CHECK(!smmu.owner_platform && !smmu.stream_table && !smmu.cmdq && !smmu.evtq);
+        CHECK(alloc_calls == allocation && free_calls == allocation);
+        CHECK(freed_pages == expected_freed_pages[allocation - 1]);
+        CHECK(*(uint64_t *)(registers_page + 0x80) == 0);
+        CHECK(*(uint64_t *)(registers_page + 0x90) == 0);
+        CHECK(*(uint64_t *)(registers_page + 0xa0) == 0);
+    }
+
+    /* Exactly ending at the register address limit is representable. */
+    reset_test_platform(&smmu);
+    p = platform();
+    next_physical = (UINT64_C(1) << 52) - 11u * PAGE;
+    CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_OK);
+    CHECK(smmu.evtq_physical + 2u * PAGE == (UINT64_C(1) << 52));
+
+    /* Alignment must not round an otherwise representable address past the limit. */
+    reset_test_platform(&smmu);
+    p = platform();
+    next_physical = (UINT64_C(1) << 52) - 9u * PAGE;
+    CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_MEMORY_FAILED);
+    CHECK(!smmu.owner_platform && alloc_calls == 3 && free_calls == 3 && freed_pages == 11u);
 
     puts("ARM SMMUv3 prepare: validation, stream table setup and allocation unwind passed");
     return 0;
