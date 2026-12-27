@@ -51,6 +51,8 @@ int  virtio_driver_ok(virtio_dev_t* v);
 /* FAILED + сброс: 0 только после подтверждения устройства, <0 при таймауте.
    Вызывающий останавливает отправку команд до вызова. Без подтверждения не
    освобождать память устройства. Отзыв отображений IOMMU — отдельный шаг. */
+/* Reset and confirm both transport stop and PCI Bus Master deactivation. */
+int  virtio_stop(virtio_dev_t* v);
 int  virtio_fail(virtio_dev_t* v);
 /* Отправляет цепочку буферов (до 8) и ждёт завершения. 0 - готово, -1 - таймаут. */
 int  virtq_run(virtq_t* q, const virtq_buf_t* bufs, int n);

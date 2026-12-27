@@ -144,12 +144,16 @@ static int reset(virtio_dev_t* v) {
     return -1;
 }
 
-int virtio_fail(virtio_dev_t* v) {
-    status_set(v, status_get(v) | VIRTIO_ST_FAILED);
+int virtio_stop(virtio_dev_t* v) {
     int reset_rc = reset(v);
     int pci_rc = pci_set_bus_master(v->pci, 0);
     barrier();
     return reset_rc || pci_rc ? -1 : 0;
+}
+
+int virtio_fail(virtio_dev_t* v) {
+    status_set(v, status_get(v) | VIRTIO_ST_FAILED);
+    return virtio_stop(v);
 }
 
 int virtio_begin(virtio_dev_t* v, uint64_t want) {

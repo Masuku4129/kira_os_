@@ -93,6 +93,16 @@ blk_dev_t* virtio_blk_probe(void) {
     const pci_dev_t* pd = pci_find(VIRTIO_VENDOR, 0x1042);     /* virtio-blk, современный */
     if (!pd) pd = pci_find(VIRTIO_VENDOR, 0x1001);              /* «переходный»: тот же прибор, но с capabilities 1.0 */
     if (!pd) return 0;
+    if (virtio_attach(&vdev, pd) != 0) {
+        uart_print("[KIRA VIRTIO] blk: transport unavailable or PCI stop unconfirmed.\n");
+        return 0;
+    }
+    if (!vdev.devcfg) { uart_print("[KIRA VIRTIO] blk: no device config.\n"); return 0; }
+    /* Stop any firmware-owned queues before replacing the IOMMU context. */
+    if (virtio_stop(&vdev)) {
+        uart_print("[KIRA VIRTIO] blk: initial reset or PCI stop unconfirmed.\n");
+        return 0;
+    }
     int isolated = 0;
 #ifndef KIRA_HOST_TEST
     /* До включения bus mastering (virtio_attach): устройство получает свой домен VT-d без единого отображения. */
@@ -103,8 +113,6 @@ blk_dev_t* virtio_blk_probe(void) {
     }
     isolated = isolate_rc == IOMMU_OK;
 #endif
-    if (virtio_attach(&vdev, pd) != 0) { uart_print("[KIRA VIRTIO] blk: no virtio 1.0 capabilities (legacy-only device unsupported).\n"); return 0; }
-    if (!vdev.devcfg) { uart_print("[KIRA VIRTIO] blk: no device config.\n"); return 0; }
 #ifndef KIRA_HOST_TEST
     if (isolated) {
         /* Изоляцию не объявляем, пока IOMMU не остановила обращение устройства к невыданной памяти на этой машине. */
