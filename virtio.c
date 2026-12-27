@@ -148,6 +148,7 @@ int virtio_fail(virtio_dev_t* v) {
     status_set(v, status_get(v) | VIRTIO_ST_FAILED);
     int reset_rc = reset(v);
     int pci_rc = pci_set_bus_master(v->pci, 0);
+    barrier();
     return reset_rc || pci_rc ? -1 : 0;
 }
 
@@ -214,8 +215,11 @@ int virtio_queue_setup(virtio_dev_t* v, virtq_t* q, uint16_t index, uint16_t max
 int virtio_driver_ok(virtio_dev_t* v) {
     uint8_t status = status_get(v);
     if (!v->queue_ready || !(status & VIRTIO_ST_FEATURES_OK) ||
-        (status & (VIRTIO_ST_FAILED | VIRTIO_ST_NEEDS_RESET)) ||
-        pci_set_bus_master(v->pci, 1) != 0) return -1;
+        (status & (VIRTIO_ST_FAILED | VIRTIO_ST_NEEDS_RESET))) return -1;
+    /* Publish the queue and data stores before letting PCI initiate DMA. */
+    barrier();
+    if (pci_set_bus_master(v->pci, 1) != 0) return -1;
+    barrier();
     status_set(v, status | VIRTIO_ST_DRIVER_OK);
     status = status_get(v);
     return (status & VIRTIO_ST_DRIVER_OK) &&
