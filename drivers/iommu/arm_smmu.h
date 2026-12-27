@@ -49,6 +49,7 @@ struct kira_smmu {
     uint8_t cmdq_failed; /* No further publication until disable is confirmed. */
     /* Protected by cmdq_lock. NULL means no requester owns this StreamID. */
     const void *stream_owner[256];
+    uint8_t stream_translates[256];
 };
 
 enum kira_smmu_result {
@@ -89,6 +90,24 @@ int kira_smmu_v3_claim_deny(struct kira_smmu *smmu, const struct kira_smmu_platf
                            uint32_t sid, const void *requester);
 int kira_smmu_v3_revoke_deny(struct kira_smmu *smmu, const struct kira_smmu_platform *platform,
                             uint32_t sid, const void *requester);
+/* One immutable 4 KiB mapping in a caller-owned stage-1 domain. The five
+   contiguous table pages and the data page must be exclusively pinned by the
+   caller. From the first attach attempt keep them intact while domain->smmu
+   is non-NULL, including on timeout. Caller validates the PCI route, ensures
+   cache coherency and quiesces the device during attach, revoke and restart.
+   These calls do not modify PCI Bus Master. Serialize lifecycle externally. */
+#define KIRA_SMMU_STAGE1_TABLE_PAGES 5u
+struct kira_smmu_page_domain {
+    struct kira_smmu *smmu;
+    uint32_t sid;
+};
+int kira_smmu_v3_attach_page(struct kira_smmu *smmu, const struct kira_smmu_platform *platform,
+                              struct kira_smmu_page_domain *domain, uint32_t sid,
+                              void *tables, uint64_t tables_pa, uint64_t iova,
+                              uint64_t data_pa);
+int kira_smmu_v3_revoke_page(struct kira_smmu_page_domain *domain,
+                              const struct kira_smmu_platform *platform);
+
 /* The queue remains poisoned on timeout; retry until the stop is acknowledged.
    This operation never transfers ownership of controller allocations. */
 int kira_smmu_v3_disable(struct kira_smmu *smmu,
