@@ -426,7 +426,7 @@ int main(void)
     reset_test_platform(&smmu);
     p = platform(); model = &smmu; ack_control = 1; test_sid = 13;
     *(uint32_t *)registers_page = (1u << 1) | (2u << 2);
-    *(uint32_t *)(registers_page + 0x14) = (1u << 4) | 5u;
+    *(uint32_t *)(registers_page + 0x14) = (1u << 4) | 4u;
     struct kira_smmu_page_domain page_domain = {0};
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_OK);
     CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_OK);
@@ -434,8 +434,11 @@ int main(void)
                                   0x400000, 0x601000, 0x401000) == KIRA_SMMU_INVALID);
     CHECK(!page_domain.smmu);
     CHECK(kira_smmu_v3_attach_page(&smmu, &p, &page_domain, 13, page_tables,
+                                  0x400000, 0x601000, 1ull << 44) == KIRA_SMMU_INVALID);
+    CHECK(kira_smmu_v3_attach_page(&smmu, &p, &page_domain, 13, page_tables,
                                   0x400000, 0x601000, 0x800000) == KIRA_SMMU_OK);
     CHECK(page_domain.smmu == &smmu && smmu.stream_owner[13] == &page_domain);
+    CHECK(((page_tables[0][0] >> 32) & 7u) == 4u);
     CHECK(page_tables[0][1] == 0x401000 && page_tables[1][0] == 0x402003);
     CHECK(page_tables[2][0] == 0x403003 && page_tables[3][3] == 0x404003);
     CHECK((page_tables[4][1] & 0x0000fffffffff000ull) == 0x800000);

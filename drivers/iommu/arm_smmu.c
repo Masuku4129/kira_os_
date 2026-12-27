@@ -516,15 +516,15 @@ static int smmu_fence_page_domain(struct kira_smmu *smmu,
 }
 
 static void smmu_publish_page_tables(void *tables, uint64_t pa, uint32_t sid,
-                                      uint64_t iova, uint64_t data_pa)
+                                      uint64_t iova, uint64_t data_pa, unsigned output_size)
 {
     const unsigned shifts[] = {39, 30, 21, 12};
     uint64_t *cd = tables;
     smmu_zero_memory(tables, KIRA_SMMU_STAGE1_TABLE_PAGES * SMMU_PAGE_SIZE);
     /* AArch64 context, T0SZ=16, 4 KiB granule, TTBR1 walks disabled,
-       inner-shareable WB table walks and 48-bit output. */
+       inner-shareable WB table walks, bounded by the controller OAS. */
     cd[0] = 16ull | (1ull << 8) | (1ull << 10) | (3ull << 12) |
-            (1ull << 30) | (1ull << 31) | (5ull << 32) | (1ull << 41) |
+            (1ull << 30) | (1ull << 31) | ((uint64_t)output_size << 32) | (1ull << 41) |
             (1ull << 45) | (1ull << 46) | (1ull << 47) | ((uint64_t)sid << 48);
     cd[1] = pa + SMMU_PAGE_SIZE;
     cd[3] = 0xff; /* MAIR AttrIdx 0: Normal WB. */
@@ -541,18 +541,24 @@ int kira_smmu_v3_attach_page(struct kira_smmu *smmu, const struct kira_smmu_plat
                               struct kira_smmu_page_domain *domain, uint32_t sid,
                               void *tables, uint64_t tables_pa, uint64_t iova, uint64_t data_pa)
 {
-    const uint64_t limit = 1ull << 48;
+    const uint64_t input_limit = 1ull << 48;
     const size_t table_bytes = KIRA_SMMU_STAGE1_TABLE_PAGES * SMMU_PAGE_SIZE;
     if (!smmu_usable_queue(smmu, platform) || !domain || !tables ||
         sid >= smmu->stream_id_limit || !tables_pa || !data_pa ||
         (((uintptr_t)tables | tables_pa | iova | data_pa) & (SMMU_PAGE_SIZE - 1u)) ||
-        tables_pa > limit - table_bytes || iova >= limit || data_pa >= limit ||
-        (data_pa >= tables_pa && data_pa < tables_pa + table_bytes))
+        iova >= input_limit ||
+        (data_pa >= tables_pa && data_pa - tables_pa < table_bytes))
         return KIRA_SMMU_INVALID;
+    unsigned output_size = smmu->idr5 & 7u;
     if (!(smmu->idr0 & (1u << 1)) || ((smmu->idr0 >> 2) & 3u) < 2u ||
-        !(smmu->idr5 & (1u << 4)) || (smmu->idr5 & 7u) < 5u ||
-        (smmu->idr5 & 7u) > 6u)
+        !(smmu->idr5 & (1u << 4)) || output_size > 6u)
         return KIRA_SMMU_UNSUPPORTED;
+    /* Use the non-LPAE2 descriptor layout even on a wider controller. */
+    static const unsigned output_bits[] = {32, 36, 40, 42, 44, 48};
+    if (output_size > 5u) output_size = 5u;
+    uint64_t output_limit = 1ull << output_bits[output_size];
+    if (tables_pa > output_limit - table_bytes || data_pa >= output_limit)
+        return KIRA_SMMU_INVALID;
     if (__atomic_exchange_n(&smmu->cmdq_lock, 1, __ATOMIC_ACQUIRE)) return KIRA_SMMU_BUSY;
 
     int rc = KIRA_SMMU_HARDWARE_ERROR;
@@ -569,7 +575,7 @@ int kira_smmu_v3_attach_page(struct kira_smmu *smmu, const struct kira_smmu_plat
     rc = smmu_fence_page_domain(smmu, platform, sid);
     if (rc) goto done;
 
-    smmu_publish_page_tables(tables, tables_pa, sid, iova, data_pa);
+    smmu_publish_page_tables(tables, tables_pa, sid, iova, data_pa, output_size);
     if (platform->clean_cache) platform->clean_cache(platform->context, tables, table_bytes);
     ste[1] = 2ull | (1ull << 2) | (1ull << 4) | (3ull << 6);
     if (platform->clean_cache) platform->clean_cache(platform->context, ste, 8u * sizeof *ste);
