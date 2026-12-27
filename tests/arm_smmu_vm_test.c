@@ -100,6 +100,19 @@ static void edu_transfer(volatile uint64_t *edu, uint64_t source, uint64_t dest,
     dma_require(0, "SMMU EDU DMA timeout FAIL\n");
 }
 
+static unsigned edu_event_count(uint32_t sid)
+{
+    /* Inspect coherent guest RAM written by the emulated controller.
+       Avoid relying on which MMIO page aliases the producer register. */
+    barrier(0);
+    const volatile uint32_t *events = smmu.evtq;
+    unsigned count = 0;
+    for (unsigned index = 0; index < smmu.queue_entries; ++index)
+        if ((events[8u * index] & 0xffu) && events[8u * index + 1u] == sid)
+            ++count;
+    return count;
+}
+
 static void exercise_dma(uint32_t sid, const struct kira_smmu_platform *p)
 {
     const void *fdt = (const void *)(uintptr_t)0x40000000u;
@@ -146,11 +159,9 @@ static void exercise_dma(uint32_t sid, const struct kira_smmu_platform *p)
     for (unsigned i = 0; i < 8; ++i)
         dma_require(data_page[8u + i] == i + 17u && sentinel[i + 8u] == 0,
                     "SMMU translated DMA round trip FAIL\n");
-    volatile const uint32_t *event_producer =
-        (volatile const uint32_t *)(smmu.registers + 0x10a8u);
-    uint32_t events = *event_producer;
+    unsigned events = edu_event_count(sid);
     edu_transfer(edu, 0x40000, iova + 4096u, 1);
-    dma_require(*event_producer != events, "SMMU missing unmapped-access event FAIL\n");
+    dma_require(edu_event_count(sid) > events, "SMMU missing unmapped-access event FAIL\n");
     for (unsigned i = 0; i < 8; ++i)
         dma_require(!sentinel[i + 4096u] && !data_page[i + 4096u],
                     "SMMU unmapped neighbor changed FAIL\n");
@@ -162,9 +173,9 @@ static void exercise_dma(uint32_t sid, const struct kira_smmu_platform *p)
     /* Defense-in-depth check with only the private EDU endpoint enabled. */
     *pci_cmd = 6u;
     barrier(0);
-    events = *event_producer;
+    events = edu_event_count(sid);
     edu_transfer(edu, 0x40000, iova + 16u, 1);
-    dma_require(*event_producer != events, "SMMU missing revoked-access event FAIL\n");
+    dma_require(edu_event_count(sid) > events, "SMMU missing revoked-access event FAIL\n");
     *pci_cmd = 2u;
     barrier(0);
     dma_require(!(*pci_cmd & 4u), "SMMU EDU final stop FAIL\n");
