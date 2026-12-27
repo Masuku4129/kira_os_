@@ -1,0 +1,18 @@
+{
+  "arch": "x86",
+  "ok": true,
+  "elf_sha256": "3f4e4e21726225c64486cd01f041c5e914ceb265ac456be781a0703772578aac",
+  "pid": 1,
+  "exit_code": 7,
+  "pmm_pages_returned": 24,
+  "initial_tids": [
+    9,
+    10
+  ],
+  "surviving_tid": 9,
+  "observed_live_threads": [
+    2,
+    1
+  ],
+  "shared_value": 42
+}

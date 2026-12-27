@@ -1,0 +1,18 @@
+{
+  "requested": [
+    "boot-virtio",
+    "usb-uhci",
+    "apps-explorer2",
+    "net-ipv6",
+    "drv-io"
+  ],
+  "selected": [
+    "boot-virtio",
+    "usb-uhci",
+    "apps-explorer2",
+    "net-ipv6",
+    "drv-io"
+  ],
+  "skipped": {},
+  "unknown": []
+}

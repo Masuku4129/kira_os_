@@ -1,0 +1,187 @@
+{
+  "total": 18,
+  "failed": 0,
+  "duration_sec": 168.392141,
+  "cases": [
+    {
+      "name": "memory-lifecycle",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 45.802992,
+      "log": "cases/memory-lifecycle.log",
+      "stdout": "cases/memory-lifecycle.stdout",
+      "stderr": "cases/memory-lifecycle.stderr",
+      "error": null
+    },
+    {
+      "name": "kvr-instances",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 157.254051,
+      "log": "cases/kvr-instances.log",
+      "stdout": "cases/kvr-instances.stdout",
+      "stderr": "cases/kvr-instances.stderr",
+      "error": null
+    },
+    {
+      "name": "kvr-deadline",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 17.845364,
+      "log": "cases/kvr-deadline.log",
+      "stdout": "cases/kvr-deadline.stdout",
+      "stderr": "cases/kvr-deadline.stderr",
+      "error": null
+    },
+    {
+      "name": "kvr-gui-close",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 8.379557,
+      "log": "cases/kvr-gui-close.log",
+      "stdout": "cases/kvr-gui-close.stdout",
+      "stderr": "cases/kvr-gui-close.stderr",
+      "error": null
+    },
+    {
+      "name": "kvr-data",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 24.209387,
+      "log": "cases/kvr-data.log",
+      "stdout": "cases/kvr-data.stdout",
+      "stderr": "cases/kvr-data.stderr",
+      "error": null
+    },
+    {
+      "name": "wasm-bulk",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 3.169443,
+      "log": "cases/wasm-bulk.log",
+      "stdout": "cases/wasm-bulk.stdout",
+      "stderr": "cases/wasm-bulk.stderr",
+      "error": null
+    },
+    {
+      "name": "wasi-empty",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 3.22,
+      "log": "cases/wasi-empty.log",
+      "stdout": "cases/wasi-empty.stdout",
+      "stderr": "cases/wasi-empty.stderr",
+      "error": null
+    },
+    {
+      "name": "wasi-writable",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 3.270313,
+      "log": "cases/wasi-writable.log",
+      "stdout": "cases/wasi-writable.stdout",
+      "stderr": "cases/wasi-writable.stderr",
+      "error": null
+    },
+    {
+      "name": "wasi-fresh",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 3.36954,
+      "log": "cases/wasi-fresh.log",
+      "stdout": "cases/wasi-fresh.stdout",
+      "stderr": "cases/wasi-fresh.stderr",
+      "error": null
+    },
+    {
+      "name": "wasi-monotonic",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 3.219838,
+      "log": "cases/wasi-monotonic.log",
+      "stdout": "cases/wasi-monotonic.stdout",
+      "stderr": "cases/wasi-monotonic.stderr",
+      "error": null
+    },
+    {
+      "name": "wasi-seek",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 3.220698,
+      "log": "cases/wasi-seek.log",
+      "stdout": "cases/wasi-seek.stdout",
+      "stderr": "cases/wasi-seek.stderr",
+      "error": null
+    },
+    {
+      "name": "boot-profile",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 3.872448,
+      "log": "cases/boot-profile.log",
+      "stdout": "cases/boot-profile.stdout",
+      "stderr": "cases/boot-profile.stderr",
+      "error": null
+    },
+    {
+      "name": "display-mode",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 25.70701,
+      "log": "cases/display-mode.log",
+      "stdout": "cases/display-mode.stdout",
+      "stderr": "cases/display-mode.stderr",
+      "error": null
+    },
+    {
+      "name": "virtio-gpu",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 4.522153,
+      "log": "cases/virtio-gpu.log",
+      "stdout": "cases/virtio-gpu.stdout",
+      "stderr": "cases/virtio-gpu.stderr",
+      "error": null
+    },
+    {
+      "name": "kvr-native-exit",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 3.32138,
+      "log": "cases/kvr-native-exit.log",
+      "stdout": "cases/kvr-native-exit.stdout",
+      "stderr": "cases/kvr-native-exit.stderr",
+      "error": null
+    },
+    {
+      "name": "wasm-growth",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 3.169049,
+      "log": "cases/wasm-growth.log",
+      "stdout": "cases/wasm-growth.stdout",
+      "stderr": "cases/wasm-growth.stderr",
+      "error": null
+    },
+    {
+      "name": "wasm-runtime-cap",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 3.170176,
+      "log": "cases/wasm-runtime-cap.log",
+      "stdout": "cases/wasm-runtime-cap.stdout",
+      "stderr": "cases/wasm-runtime-cap.stderr",
+      "error": null
+    },
+    {
+      "name": "kvr-native-peer-exit",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 11.136321,
+      "log": "cases/kvr-native-peer-exit.log",
+      "stdout": "cases/kvr-native-peer-exit.stdout",
+      "stderr": "cases/kvr-native-peer-exit.stderr",
+      "error": null
+    }
+  ]
+}

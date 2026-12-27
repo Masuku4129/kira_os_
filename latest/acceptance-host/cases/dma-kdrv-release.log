@@ -1,0 +1,6 @@
+{"name": "dma-kdrv-release", "status": "passed", "exit_code": 0, "duration_sec": 1.271518, "error": null}
+
+--- stdout ---
+kdrv release: exact payload return after revoke, no return on uncertainty (PASS)
+
+--- stderr ---

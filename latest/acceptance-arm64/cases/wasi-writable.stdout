@@ -1,0 +1,2 @@
+kfstool: /wasm/wasi_writable_stdio.wasm <- /home/runner/work/kira_os_/kira_os_/wasi-writable-ci-out/arm64/wasi_writable_stdio.wasm (403 байт)
+{"mode": "guest", "ok": true, "arch": "arm64", "module_sha256": "330923f2a499ce325e068abfae3d1188761967816a0d04ba95a16a400b125ed3", "engine": "wasm: interpreter mode", "pid": 1, "exit_code": 0, "pages_returned": 700, "payload": "wasi: writable stdio\n"}

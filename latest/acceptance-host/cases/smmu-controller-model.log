@@ -1,0 +1,12 @@
+{"name": "smmu-controller-model", "status": "passed", "exit_code": 0, "duration_sec": 1.320913, "error": null}
+
+--- stdout ---
+arm_smmu: command ACK, ring wrap, stalled/error refusal and confirmed disable (PASS)
+arm_smmu: deny-only STE publish/revoke, ring boundary and incomplete fence (PASS)
+arm_smmu: missing stop ACK blocks commands and retains control allocations (PASS)
+arm_smmu: requester ownership survives timeout until fenced revoke (PASS)
+arm_smmu: one-page translation and ownership through ASID-fence timeout (PASS)
+arm_smmu: sparse DMA window, mixed rights, alias rejection (PASS)
+ARM SMMUv3 prepare: validation, stream table setup and allocation unwind passed
+
+--- stderr ---

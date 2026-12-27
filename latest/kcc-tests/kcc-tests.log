@@ -1,0 +1,19 @@
+KCC compilation-context isolation: x86-64 ET_REL -> ARM64 ET_EXEC -> x86-64 ET_EXEC PASS
+KCC compile guard: concurrent BUSY, options preserved, success/error release: PASS
+yes: standard output: Broken pipe
+yes: standard output: Broken pipe
+yes: standard output: Broken pipe
+yes: standard output: Broken pipe
+yes: standard output: Broken pipe
+yes: standard output: Broken pipe
+yes: standard output: Broken pipe
+yes: standard output: Broken pipe
+yes: standard output: Broken pipe
+yes: standard output: Broken pipe
+yes: standard output: Broken pipe
+yes: standard output: Broken pipe
+yes: standard output: Broken pipe
+kcc: файлов-тестов 1402, провалов 0
+== kcc fuzz ==
+fuzz: итераций 3000, принято 247, отвергнуто 2753
+kcc tests: OK

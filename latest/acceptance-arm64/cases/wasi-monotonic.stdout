@@ -1,0 +1,2 @@
+kfstool: /wasm/wasi_monotonic_clock.wasm <- /home/runner/work/kira_os_/kira_os_/wasi-monotonic-ci-out/arm64/wasi_monotonic_clock.wasm (358 байт)
+{"mode": "guest", "ok": true, "arch": "arm64", "module_sha256": "01dbe3a752cbe4b62d298939e008daf63e1d112ec4263b19c12877391149ddc7", "engine": "wasm: interpreter mode", "pid": 1, "exit_code": 0, "pages_returned": 700, "payload": "wasi: monotonic samples ordered\n"}

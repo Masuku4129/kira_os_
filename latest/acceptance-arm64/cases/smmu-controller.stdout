@@ -1,0 +1,4 @@
+SMMUv3 QEMU: deny-only stream entry publish and revoke acknowledged PASS
+SMMUv3 QEMU: 521 command acknowledgements and confirmed disable PASS
+SMMUv3 QEMU: released control memory and reused arena PASS
+SMMUv3 QEMU: disabled queue stayed idle; restart preserved revoked entry PASS

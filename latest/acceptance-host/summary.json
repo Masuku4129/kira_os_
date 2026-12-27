@@ -1,0 +1,107 @@
+{
+  "total": 10,
+  "failed": 0,
+  "duration_sec": 319.054969,
+  "cases": [
+    {
+      "name": "runner-self-test",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 3.27122,
+      "log": "cases/runner-self-test.log",
+      "stdout": "cases/runner-self-test.stdout",
+      "stderr": "cases/runner-self-test.stderr",
+      "error": null
+    },
+    {
+      "name": "wasi-empty",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 6.881744,
+      "log": "cases/wasi-empty.log",
+      "stdout": "cases/wasi-empty.stdout",
+      "stderr": "cases/wasi-empty.stderr",
+      "error": null
+    },
+    {
+      "name": "wasi-writable",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 5.878282,
+      "log": "cases/wasi-writable.log",
+      "stdout": "cases/wasi-writable.stdout",
+      "stderr": "cases/wasi-writable.stderr",
+      "error": null
+    },
+    {
+      "name": "wasi-fresh",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 5.030724,
+      "log": "cases/wasi-fresh.log",
+      "stdout": "cases/wasi-fresh.stdout",
+      "stderr": "cases/wasi-fresh.stderr",
+      "error": null
+    },
+    {
+      "name": "wasi-monotonic",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 5.284634,
+      "log": "cases/wasi-monotonic.log",
+      "stdout": "cases/wasi-monotonic.stdout",
+      "stderr": "cases/wasi-monotonic.stderr",
+      "error": null
+    },
+    {
+      "name": "wasi-seek",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 5.582939,
+      "log": "cases/wasi-seek.log",
+      "stdout": "cases/wasi-seek.stdout",
+      "stderr": "cases/wasi-seek.stderr",
+      "error": null
+    },
+    {
+      "name": "kvr-snapshot",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 0.51793,
+      "log": "cases/kvr-snapshot.log",
+      "stdout": "cases/kvr-snapshot.stdout",
+      "stderr": "cases/kvr-snapshot.stderr",
+      "error": null
+    },
+    {
+      "name": "dma-kdrv-release",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 1.271518,
+      "log": "cases/dma-kdrv-release.log",
+      "stdout": "cases/dma-kdrv-release.stdout",
+      "stderr": "cases/dma-kdrv-release.stderr",
+      "error": null
+    },
+    {
+      "name": "smmu-controller-model",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 1.320913,
+      "log": "cases/smmu-controller-model.log",
+      "stdout": "cases/smmu-controller-model.stdout",
+      "stderr": "cases/smmu-controller-model.stderr",
+      "error": null
+    },
+    {
+      "name": "host-regression",
+      "status": "passed",
+      "exit_code": 0,
+      "duration_sec": 307.889571,
+      "log": "cases/host-regression.log",
+      "stdout": "cases/host-regression.stdout",
+      "stderr": "cases/host-regression.stderr",
+      "error": null
+    }
+  ]
+}

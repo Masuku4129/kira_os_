@@ -1,0 +1,18 @@
+{
+  "requested": [
+    "smp",
+    "sound-hda",
+    "net-e1000e",
+    "apps-drvman",
+    "boot-grub"
+  ],
+  "selected": [
+    "boot-grub",
+    "smp",
+    "net-e1000e",
+    "sound-hda",
+    "apps-drvman"
+  ],
+  "skipped": {},
+  "unknown": []
+}
