@@ -58,6 +58,8 @@
 #define SMMU_CMDQ_GERROR     ((1u << 0) | (1u << 8))
 #define SMMU_CMD_SYNC_SEV    (0x46ull | (2ull << 12))
 #define SMMU_CMD_CFGI_STE    0x03ull
+#define SMMU_CMD_CFGI_ALL    0x04ull
+#define SMMU_CMD_TLBI_ASID   0x11ull
 #define SMMU_CFGI_STE_LEAF   1ull
 #define SMMU_STE_DENY_VALID  1ull /* V=1, Config=0b000 (no translation or bypass). */
 
@@ -218,8 +220,10 @@ int kira_smmu_v3_prepare(struct kira_smmu *smmu, uint64_t physical_base,
     smmu->stream_table_allocation_pages = 0;
     smmu->cmdq_lock = 0;
     smmu->cmdq_failed = 0;
-    for (uint32_t i = 0; i < SMMU_STRTAB_ENTRIES; ++i)
+    for (uint32_t i = 0; i < SMMU_STRTAB_ENTRIES; ++i) {
         smmu->stream_owner[i] = 0;
+        smmu->stream_translates[i] = 0;
+    }
     /* Start from an unallocated queue state; every failure path can unwind. */
     smmu->cmdq = 0;
     smmu->cmdq_physical = 0;
@@ -444,7 +448,7 @@ static int smmu_set_deny(struct kira_smmu *smmu, const struct kira_smmu_platform
     if (smmu->cmdq_failed) goto done;
     const void *owner = smmu->stream_owner[sid];
     rc = KIRA_SMMU_BUSY;
-    if (owner && owner != requester) goto done;
+    if (smmu->stream_translates[sid] || (owner && owner != requester)) goto done;
     rc = KIRA_SMMU_INVALID;
     if (requester && !valid && owner != requester) goto done;
     uint64_t *ste = (uint64_t *)smmu->stream_table + 8u * sid;
@@ -499,6 +503,122 @@ int kira_smmu_v3_revoke_deny(struct kira_smmu *smmu, const struct kira_smmu_plat
 {
     if (!requester) return KIRA_SMMU_INVALID;
     return smmu_set_deny(smmu, platform, sid, 0, requester);
+}
+
+/* Invalidate cached configuration and drain translations before this ASID
+   or any caller-owned page is reused. Keep both fences in the same lock. */
+static int smmu_fence_page_domain(struct kira_smmu *smmu,
+                                  const struct kira_smmu_platform *platform, uint32_t sid)
+{
+    int rc = smmu_cmd_transaction(smmu, platform, SMMU_CMD_CFGI_ALL, 31);
+    if (!rc) rc = smmu_cmd_transaction(smmu, platform, SMMU_CMD_TLBI_ASID | (uint64_t)sid << 48, 0);
+    return rc;
+}
+
+static void smmu_publish_page_tables(void *tables, uint64_t pa, uint32_t sid,
+                                      uint64_t iova, uint64_t data_pa, unsigned output_size)
+{
+    const unsigned shifts[] = {39, 30, 21, 12};
+    uint64_t *cd = tables;
+    smmu_zero_memory(tables, KIRA_SMMU_STAGE1_TABLE_PAGES * SMMU_PAGE_SIZE);
+    /* AArch64 context, T0SZ=16, 4 KiB granule, TTBR1 walks disabled,
+       inner-shareable WB table walks, bounded by the controller OAS. */
+    cd[0] = 16ull | (1ull << 8) | (1ull << 10) | (3ull << 12) |
+            (1ull << 30) | (1ull << 31) | ((uint64_t)output_size << 32) | (1ull << 41) |
+            (1ull << 45) | (1ull << 46) | (1ull << 47) | ((uint64_t)sid << 48);
+    cd[1] = pa + SMMU_PAGE_SIZE;
+    cd[3] = 0xff; /* MAIR AttrIdx 0: Normal WB. */
+    for (unsigned level = 0; level < 4; ++level) {
+        uint64_t *table = (uint64_t *)((uint8_t *)tables + (level + 1u) * SMMU_PAGE_SIZE);
+        unsigned index = (unsigned)((iova >> shifts[level]) & 511u);
+        table[index] = level < 3 ? (pa + (level + 2u) * SMMU_PAGE_SIZE) | 3u :
+                       data_pa | 3u | (3u << 8) | (1u << 10) | (1u << 11) |
+                       (1ull << 53) | (1ull << 54);
+    }
+}
+
+int kira_smmu_v3_attach_page(struct kira_smmu *smmu, const struct kira_smmu_platform *platform,
+                              struct kira_smmu_page_domain *domain, uint32_t sid,
+                              void *tables, uint64_t tables_pa, uint64_t iova, uint64_t data_pa)
+{
+    const uint64_t input_limit = 1ull << 48;
+    const size_t table_bytes = KIRA_SMMU_STAGE1_TABLE_PAGES * SMMU_PAGE_SIZE;
+    if (!smmu_usable_queue(smmu, platform) || !domain || !tables ||
+        sid >= smmu->stream_id_limit || !tables_pa || !data_pa ||
+        (((uintptr_t)tables | tables_pa | iova | data_pa) & (SMMU_PAGE_SIZE - 1u)) ||
+        iova >= input_limit ||
+        (data_pa >= tables_pa && data_pa - tables_pa < table_bytes))
+        return KIRA_SMMU_INVALID;
+    unsigned output_size = smmu->idr5 & 7u;
+    if (!(smmu->idr0 & (1u << 1)) || ((smmu->idr0 >> 2) & 3u) < 2u ||
+        !(smmu->idr5 & (1u << 4)) || output_size > 6u)
+        return KIRA_SMMU_UNSUPPORTED;
+    /* Use the non-LPAE2 descriptor layout even on a wider controller. */
+    static const unsigned output_bits[] = {32, 36, 40, 42, 44, 48};
+    if (output_size > 5u) output_size = 5u;
+    uint64_t output_limit = 1ull << output_bits[output_size];
+    if (tables_pa > output_limit - table_bytes || data_pa >= output_limit)
+        return KIRA_SMMU_INVALID;
+    if (__atomic_exchange_n(&smmu->cmdq_lock, 1, __ATOMIC_ACQUIRE)) return KIRA_SMMU_BUSY;
+
+    int rc = KIRA_SMMU_HARDWARE_ERROR;
+    if (smmu->cmdq_failed) goto done;
+    rc = KIRA_SMMU_BUSY;
+    if (domain->smmu || smmu->stream_owner[sid]) goto done;
+    uint64_t *ste = (uint64_t *)smmu->stream_table + 8u * sid;
+    for (unsigned i = 0; i < 8; ++i) if (ste[i]) goto done;
+
+    domain->smmu = smmu;
+    domain->sid = sid;
+    smmu->stream_owner[sid] = domain;
+    smmu->stream_translates[sid] = 1;
+    rc = smmu_fence_page_domain(smmu, platform, sid);
+    if (rc) goto done;
+
+    smmu_publish_page_tables(tables, tables_pa, sid, iova, data_pa, output_size);
+    if (platform->clean_cache) platform->clean_cache(platform->context, tables, table_bytes);
+    ste[1] = 2ull | (1ull << 2) | (1ull << 4) | (3ull << 6);
+    if (platform->clean_cache) platform->clean_cache(platform->context, ste, 8u * sizeof *ste);
+    platform->write_barrier(platform->context);
+    __atomic_store_n(&ste[0], tables_pa | (5ull << 1) | 1u, __ATOMIC_RELEASE);
+    if (platform->clean_cache) platform->clean_cache(platform->context, ste, 8u * sizeof *ste);
+    platform->write_barrier(platform->context);
+    rc = smmu_cmd_transaction(smmu, platform, SMMU_CMD_CFGI_STE | (uint64_t)sid << 32,
+                              SMMU_CFGI_STE_LEAF);
+done:
+    __atomic_store_n(&smmu->cmdq_lock, 0, __ATOMIC_RELEASE);
+    return rc;
+}
+
+int kira_smmu_v3_revoke_page(struct kira_smmu_page_domain *domain,
+                              const struct kira_smmu_platform *platform)
+{
+    if (!domain || !smmu_usable_queue(domain->smmu, platform)) return KIRA_SMMU_INVALID;
+    struct kira_smmu *smmu = domain->smmu;
+    uint32_t sid = domain->sid;
+    if (sid >= smmu->stream_id_limit) return KIRA_SMMU_INVALID;
+    if (__atomic_exchange_n(&smmu->cmdq_lock, 1, __ATOMIC_ACQUIRE)) return KIRA_SMMU_BUSY;
+
+    int rc = KIRA_SMMU_INVALID;
+    if (smmu->stream_owner[sid] != domain || !smmu->stream_translates[sid]) goto done;
+    rc = KIRA_SMMU_HARDWARE_ERROR;
+    if (smmu->cmdq_failed) goto done;
+    uint64_t *ste = (uint64_t *)smmu->stream_table + 8u * sid;
+    __atomic_store_n(&ste[0], 0, __ATOMIC_RELEASE);
+    if (platform->clean_cache) platform->clean_cache(platform->context, ste, 8u * sizeof *ste);
+    platform->write_barrier(platform->context);
+    rc = smmu_fence_page_domain(smmu, platform, sid);
+    if (rc) goto done;
+    for (unsigned i = 1; i < 8; ++i) ste[i] = 0;
+    if (platform->clean_cache) platform->clean_cache(platform->context, ste, 8u * sizeof *ste);
+    platform->write_barrier(platform->context);
+    smmu->stream_translates[sid] = 0;
+    smmu->stream_owner[sid] = 0;
+    domain->smmu = 0;
+    domain->sid = 0;
+done:
+    __atomic_store_n(&smmu->cmdq_lock, 0, __ATOMIC_RELEASE);
+    return rc;
 }
 
 int kira_smmu_v3_enable(struct kira_smmu *smmu,

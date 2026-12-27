@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opt-in same-VM QEMU metadata plus deny-only command lab; not a DMA test."""
+"""QEMU same-VM PCI/FDT metadata, SMMU fences and synthetic EDU DMA."""
 import json
 from pathlib import Path
 import socket
@@ -12,6 +12,7 @@ TUPLE_PREFIX = "SMMU route tuple: "
 MARKERS = (
     "SMMUv3 QEMU: deny-only stream entry publish and revoke acknowledged PASS",
     "SMMUv3 QEMU: 521 command acknowledgements and confirmed disable PASS",
+    "SMMUv3 QEMU: EDU translated transfer, confinement and revoke PASS",
     "SMMUv3 QEMU: disabled queue stayed idle; restart preserved revoked entry PASS",
 )
 
@@ -41,7 +42,7 @@ def run_lab(work, lab, check):
     err = work / "qemu.stderr"
     host, qemu = socket.socketpair()
     with host, qemu, err.open("wb") as error:
-        args = [*qemu_args(), "-serial", f"file:{serial}", "-kernel", str(lab)]
+        args = [*qemu_args("edu,dma_mask=0xffffffffffffffff"), "-serial", f"file:{serial}", "-kernel", str(lab)]
         with subprocess.Popen(args, cwd=work, stdin=qemu, stdout=qemu, stderr=error) as proc:
             try:
                 qemu.close()
@@ -51,7 +52,7 @@ def run_lab(work, lab, check):
                     events = []
                     command(channel, "qmp_capabilities", events=events)
                     before = command(channel, "query-status", events=events)
-                    rid = check_topology(command(channel, "query-pci", events=events))
+                    rid = check_topology(command(channel, "query-pci", events=events), (0, 3, 0, None, 0x1234, 0x11e8))
                     command(channel, "dumpdtb", {"filename": str(dtb)}, events)
                     after = command(channel, "query-status", events=events)
                     require(all(s.get("status") == "prelaunch" and s.get("running") is False
@@ -77,7 +78,7 @@ def run_lab(work, lab, check):
     require(not any("FAIL" in line for line in lines) and all(lines.count(s) == 1 for s in expected)
             and [s for s in lines if s in expected] == list(expected), f"unexpected lab serial log: {lines}")
     print("\n".join(lines))
-    print("Same-VM ARM SMMU metadata + deny ACK/revoke only; guest shutdown verified")
+    print("Same-VM ARM SMMU metadata, EDU DMA and revoke verified")
 
 
 def main():
@@ -89,7 +90,7 @@ def main():
                        cwd=ROOT, timeout=30, check=True)
         subprocess.run(["clang", "--target=aarch64-unknown-none-elf", "-ffreestanding", "-fno-builtin",
                         "-nostdlib", "-mgeneral-regs-only", "-mstrict-align", "-O2", "-Wall", "-Wextra",
-                        "-Werror", "-I.", "-fuse-ld=lld", "-DKIRA_SMMU_METADATA_LAB",
+                        "-Werror", "-I.", "-fuse-ld=lld", "-DKIRA_SMMU_METADATA_LAB", "-DKIRA_SMMU_DMA_LAB",
                         "-Wl,-T,tests/arm_smmu_vm.ld", "-o", str(lab), "tests/arm_smmu_vm_start.S",
                         "tests/arm_smmu_vm_test.c", "drivers/iommu/arm_smmu.c", "fdt.c",
                         "arch/aarch64/mem.S"],

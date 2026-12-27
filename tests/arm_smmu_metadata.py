@@ -15,7 +15,7 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def check_topology(topology):
+def check_topology(topology, expected=EXPECTED):
     roots = topology
     require(len(roots) == 1 and roots[0]["bus"] == 0, f"unexpected PCI roots: {roots}")
     devices = roots[0]["devices"]
@@ -25,18 +25,18 @@ def check_topology(topology):
     bridge, d = other[0], probe[0]
     require((bridge["bus"], bridge["slot"], bridge["function"], bridge["class_info"]["class"])
             == (0, 0, 0, 0x0600), f"unexpected host bridge: {bridge}")
-    identity = (d["bus"], d["slot"], d["function"], d["class_info"]["class"],
+    identity = (d["bus"], d["slot"], d["function"], d["class_info"]["class"] if expected[3] is not None else None,
                 d["id"]["vendor"], d["id"]["device"])
-    require(identity == EXPECTED and "pci_bridge" not in d, f"unexpected test function: {d}")
+    require(identity == expected and "pci_bridge" not in d, f"unexpected test function: {d}")
     return (d["bus"] << 8) | (d["slot"] << 3) | d["function"]
 
 
-def qemu_args():
+def qemu_args(probe="pvpanic-pci"):
     return ["qemu-system-aarch64", "-no-user-config", "-nodefaults", "-S",
             "-machine", "virt,gic-version=3,iommu=smmuv3", "-accel", "tcg",
             "-cpu", "cortex-a72", "-m", "128", "-display", "none",
             "-monitor", "none", "-net", "none", "-qmp", "stdio",
-            "-device", f"pvpanic-pci,id={PROBE_ID},addr=03.0"]
+            "-device", f"{probe},id={PROBE_ID},addr=03.0"]
 
 
 def main():

@@ -18,6 +18,7 @@ static struct kira_smmu *model;
 static unsigned ack_control, stall_cmd, error_cmd, seen_sync, wrong_cmd;
 static unsigned seen_cfgi, test_sid, stall_sync_after_cfgi;
 static int deny_seen;
+static _Alignas(PAGE) uint64_t page_tables[KIRA_SMMU_STAGE1_TABLE_PAGES][PAGE / 8];
 
 static void test_sync_controller(void *context)
 {
@@ -35,6 +36,9 @@ static void test_sync_controller(void *context)
     if (entry[0] == (3ull | (uint64_t)test_sid << 32) && entry[1] == 1) {
         const uint64_t *ste = (const uint64_t *)model->stream_table + 8u * test_sid;
         deny_seen = (int)ste[0];
+        seen_cfgi++;
+    } else if ((entry[0] == 4u && entry[1] == 31u) ||
+               (entry[0] == (0x11ull | (uint64_t)test_sid << 48) && entry[1] == 0)) {
         seen_cfgi++;
     } else if (entry[0] == 0x2046u && entry[1] == 0) {
         if (stall_sync_after_cfgi && seen_cfgi >= stall_sync_after_cfgi) return;
@@ -418,6 +422,37 @@ int main(void)
     CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_OK);
     CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_OK);
     CHECK(kira_smmu_v3_release(&smmu, &p) == KIRA_SMMU_OK && free_calls == 6);
+
+    reset_test_platform(&smmu);
+    p = platform(); model = &smmu; ack_control = 1; test_sid = 13;
+    *(uint32_t *)registers_page = (1u << 1) | (2u << 2);
+    *(uint32_t *)(registers_page + 0x14) = (1u << 4) | 4u;
+    struct kira_smmu_page_domain page_domain = {0};
+    CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_attach_page(&smmu, &p, &page_domain, 13, page_tables,
+                                  0x400000, 0x601000, 0x401000) == KIRA_SMMU_INVALID);
+    CHECK(!page_domain.smmu);
+    CHECK(kira_smmu_v3_attach_page(&smmu, &p, &page_domain, 13, page_tables,
+                                  0x400000, 0x601000, 1ull << 44) == KIRA_SMMU_INVALID);
+    CHECK(kira_smmu_v3_attach_page(&smmu, &p, &page_domain, 13, page_tables,
+                                  0x400000, 0x601000, 0x800000) == KIRA_SMMU_OK);
+    CHECK(page_domain.smmu == &smmu && smmu.stream_owner[13] == &page_domain);
+    CHECK(((page_tables[0][0] >> 32) & 7u) == 4u);
+    CHECK(page_tables[0][1] == 0x401000 && page_tables[1][0] == 0x402003);
+    CHECK(page_tables[2][0] == 0x403003 && page_tables[3][3] == 0x404003);
+    CHECK((page_tables[4][1] & 0x0000fffffffff000ull) == 0x800000);
+    CHECK(!page_tables[4][0] && !page_tables[4][2]);
+    CHECK(kira_smmu_v3_revoke_deny(&smmu, &p, 13, &page_domain) == KIRA_SMMU_BUSY);
+    stall_sync_after_cfgi = seen_cfgi + 2u;  /* configuration completes, ASID fence stalls */
+    CHECK(kira_smmu_v3_revoke_page(&page_domain, &p) == KIRA_SMMU_TIMEOUT);
+    CHECK(page_domain.smmu == &smmu && kira_smmu_v3_release(&smmu, &p) == KIRA_SMMU_BUSY);
+    CHECK(kira_smmu_v3_disable(&smmu, &p) == KIRA_SMMU_OK);
+    stall_sync_after_cfgi = 0;
+    CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_revoke_page(&page_domain, &p) == KIRA_SMMU_OK && !page_domain.smmu);
+    CHECK(kira_smmu_v3_release(&smmu, &p) == KIRA_SMMU_OK && free_calls == 3);
+    puts("arm_smmu: one-page translation and ownership through ASID-fence timeout (PASS)");
 
     puts("ARM SMMUv3 prepare: validation, stream table setup and allocation unwind passed");
     return 0;
