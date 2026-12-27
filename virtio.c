@@ -83,7 +83,10 @@ extern volatile void* host_map_bar(const pci_dev_t* d, int bar, uint64_t off, ui
 #endif
 
 int virtio_attach(virtio_dev_t* v, const pci_dev_t* d) {
-    v->pci = d; v->common = v->notify = v->isr = v->devcfg = 0; v->notify_mult = 0; v->features = 0; v->msix_vec = 0xFFFF;
+    v->pci = d; v->common = v->notify = v->isr = v->devcfg = 0; v->notify_mult = 0; v->features = 0; v->queue_ready = 0; v->msix_vec = 0xFFFF;
+    /* Firmware can leave a function enabled. Clear Bus Master before BAR
+       setup, and keep it clear until the caller has prepared DMA buffers. */
+    if (pci_set_bus_master(d, 0) != 0) return -3;
     uint8_t id; uint16_t cap = 0;
     for (int guard = 0; guard < 48; guard++) {
         cap = pci_next_cap(d, cap, &id);
@@ -111,7 +114,7 @@ int virtio_attach(virtio_dev_t* v, const pci_dev_t* d) {
         }
     }
     if (!v->common || !v->notify || !v->isr) return -1;
-    pci_enable(d, PCI_CMD_MEM | PCI_CMD_MASTER | PCI_CMD_INTX_OFF);
+    pci_enable(d, PCI_CMD_MEM | PCI_CMD_INTX_OFF);
     return 0;
 }
 
@@ -135,18 +138,26 @@ static uint8_t status_get(virtio_dev_t* v) { return MMIO_R8(v->common + R_STATUS
 static void status_set(virtio_dev_t* v, uint8_t s) { MMIO_W8(v->common + R_STATUS, s); }
 
 static int reset(virtio_dev_t* v) {
+    v->queue_ready = 0;
     status_set(v, 0);
     for (uint32_t i = 0; i < SPIN_LIMIT; i++) { if (status_get(v) == 0) return 0; CPU_RELAX(); }
     return -1;
 }
 
+int virtio_stop(virtio_dev_t* v) {
+    int reset_rc = reset(v);
+    int pci_rc = pci_set_bus_master(v->pci, 0);
+    barrier();
+    return reset_rc || pci_rc ? -1 : 0;
+}
+
 int virtio_fail(virtio_dev_t* v) {
     status_set(v, status_get(v) | VIRTIO_ST_FAILED);
-    return reset(v);
+    return virtio_stop(v);
 }
 
 int virtio_begin(virtio_dev_t* v, uint64_t want) {
-    if (reset(v)) return -1;
+    if (pci_set_bus_master(v->pci, 0) || reset(v)) return -1;
     status_set(v, VIRTIO_ST_ACK);
     status_set(v, VIRTIO_ST_ACK | VIRTIO_ST_DRIVER);
     MMIO_W32(v->common + R_DFSEL, 0); uint64_t offered = MMIO_R32(v->common + R_DF);
@@ -195,6 +206,8 @@ static int queue_setup(virtio_dev_t* v, virtq_t* q, uint16_t index, uint16_t max
     MMIO_W32(v->common + R_QUSED, (uint32_t)(q->mem_phys + q->used_off));   MMIO_W32(v->common + R_QUSED + 4, (uint32_t)((q->mem_phys + q->used_off) >> 32));
     uint16_t noff = MMIO_R16(v->common + R_QNOFF);
     MMIO_W16(v->common + R_QEN, 1);
+    if (MMIO_R16(v->common + R_QEN) != 1) return -4;
+    v->queue_ready = 1;
     q->notify_addr = v->notify + (uint64_t)noff * v->notify_mult;
     return 0;
 }
@@ -203,8 +216,18 @@ int virtio_queue_setup(virtio_dev_t* v, virtq_t* q, uint16_t index, uint16_t max
     return queue_setup(v, q, index, max_size, 1);
 }
 
-void virtio_driver_ok(virtio_dev_t* v) {
-    status_set(v, status_get(v) | VIRTIO_ST_DRIVER_OK);
+int virtio_driver_ok(virtio_dev_t* v) {
+    uint8_t status = status_get(v);
+    if (!v->queue_ready || !(status & VIRTIO_ST_FEATURES_OK) ||
+        (status & (VIRTIO_ST_FAILED | VIRTIO_ST_NEEDS_RESET))) return -1;
+    /* Publish the queue and data stores before letting PCI initiate DMA. */
+    barrier();
+    if (pci_set_bus_master(v->pci, 1) != 0) return -1;
+    barrier();
+    status_set(v, status | VIRTIO_ST_DRIVER_OK);
+    status = status_get(v);
+    return (status & VIRTIO_ST_DRIVER_OK) &&
+           !(status & (VIRTIO_ST_FAILED | VIRTIO_ST_NEEDS_RESET)) ? 0 : -1;
 }
 
 typedef struct { uint64_t addr; uint32_t len; uint16_t flags, next; } desc_t;
@@ -277,7 +300,7 @@ int virtio_iommu_check(virtio_dev_t* v) {
     uint32_t before = iommu_fault_count(v->pci);
     virtq_t q;
     if (queue_setup(v, &q, 0, 16, 0) != 0) return virtio_fail(v) ? -2 : 0;
-    virtio_driver_ok(v);
+    if (virtio_driver_ok(v) != 0) return virtio_fail(v) ? -2 : 0;
     virtq_post(&q, 0, q.mem_phys, 16, 1);
     virtq_kick(&q);
     int seen = 0;

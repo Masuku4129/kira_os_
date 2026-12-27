@@ -85,10 +85,14 @@ int virtio_net_probe(void) {
     if (virtio_queue_setup(&v.dev, &v.rx, 0, NRX) || virtio_queue_setup(&v.dev, &v.tx, 1, NTX)) { virtio_fail(&v.dev); return -3; }
     v.rxb = (uint8_t*)virtio_dma_alloc(NRX * BUF, &v.rxb_p);
     v.txb = (uint8_t*)virtio_dma_alloc(NTX * BUF, &v.txb_p);
-    if (!v.rxb || !v.txb) { virtio_fail(&v.dev); return -4; }
+    if (!v.rxb || !v.txb || virtio_dma_grant(&v.dev, v.rxb_p, NRX * BUF) ||
+        virtio_dma_grant(&v.dev, v.txb_p, NTX * BUF)) {
+        virtio_fail(&v.dev);
+        return -4;
+    }
     unsigned nrx = v.rx.size < NRX ? v.rx.size : NRX;
     for (unsigned i = 0; i < nrx; i++) virtq_post(&v.rx, (uint16_t)i, v.rxb_p + i * BUF, BUF, 1);
-    virtio_driver_ok(&v.dev);
+    if (virtio_driver_ok(&v.dev)) { virtio_fail(&v.dev); return -4; }
     virtq_kick(&v.rx);
     if (v.dev.features & F_MAC) for (int i = 0; i < 6; i++) v.nd.mac[i] = MMIO_R8(v.dev.devcfg + (unsigned)i);
     else { static const uint8_t m[6] = { 0x52, 0x54, 0x00, 0x4B, 0x49, 0x52 }; for (int i = 0; i < 6; i++) v.nd.mac[i] = m[i]; }

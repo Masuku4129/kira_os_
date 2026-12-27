@@ -1,7 +1,11 @@
 #include "pci.h"
 
-#if !defined(KIRA_HOST_TEST) && defined(__x86_64__)
+#ifndef KIRA_HOST_TEST
 #include "spinlock.h"
+static spinlock_t pci_command_lock = SPINLOCK_INIT;
+#endif
+
+#if !defined(KIRA_HOST_TEST) && defined(__x86_64__)
 /* Порты 0xCF8/0xCFC - пара обращений: с драйверов Ring 3 (kdrv.c) конфигурацию читают и пишут разные ядра и потоки одновременно. */
 static spinlock_t cfg_port_lock = SPINLOCK_INIT;
 static inline void outl(uint16_t p, uint32_t v) { __asm__ volatile ("outl %0, %1" : : "a"(v), "Nd"(p)); }
@@ -134,6 +138,26 @@ void pci_write16(const pci_dev_t* d, uint16_t off, uint16_t v) {
 
 void pci_enable(const pci_dev_t* d, uint16_t bits) {
     pci_write16(d, 0x04, (uint16_t)(pci_read16(d, 0x04) | bits));
+}
+
+int pci_set_bus_master(const pci_dev_t* d, int enable) {
+    if (!d) return -1;
+#ifndef KIRA_HOST_TEST
+    uint64_t flags = spin_lock_irqsave(&pci_command_lock);
+#endif
+    uint16_t cmd = pci_read16(d, 0x04);
+    int rc = -1;
+    if (cmd != UINT16_MAX) {
+        uint16_t want = enable ? (uint16_t)(cmd | PCI_CMD_MASTER) :
+                                (uint16_t)(cmd & ~PCI_CMD_MASTER);
+        if (want != cmd) pci_write16(d, 0x04, want);
+        uint16_t actual = pci_read16(d, 0x04);
+        if (actual != UINT16_MAX && !((actual ^ want) & PCI_CMD_MASTER)) rc = 0;
+    }
+#ifndef KIRA_HOST_TEST
+    spin_unlock_irqrestore(&pci_command_lock, flags);
+#endif
+    return rc;
 }
 
 /* Размер и тип BAR: пишем единицы, читаем маску, возвращаем исходное значение. Декодирование на время зонда выключено. */

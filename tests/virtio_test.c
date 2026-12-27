@@ -11,6 +11,7 @@
 /* ---------- модель шины PCI ---------- */
 typedef struct { int present, multi; uint8_t cfg[256]; uint64_t bar_size[6]; int bar_io[6], bar_64[6]; } fdev_t;
 static fdev_t bus_dev[4][32][8];
+static int refuse_master_enable, refuse_master_disable;
 static int viol;                           /* нарушения спецификации драйвером */
 static void put32(fdev_t* d, int off, uint32_t v) { memcpy(d->cfg + off, &v, 4); }
 static void put16(fdev_t* d, int off, uint16_t v) { memcpy(d->cfg + off, &v, 2); }
@@ -25,7 +26,16 @@ static void cfg_write(uint8_t b, uint8_t d, uint8_t f, uint16_t off, uint32_t v)
     if (b > 3 || d > 31 || f > 7 || !bus_dev[b][d][f].present) return;
     fdev_t* x = &bus_dev[b][d][f];
     off &= 0xFC;
-    if (off == 4) { put16(x, 4, (uint16_t)v); return; }                      /* команда; старшая часть (статус) - только чтение в модели */
+    if (off == 4) {
+        uint16_t old = (uint16_t)get32(x, 4);
+        uint16_t cmd = (uint16_t)v;
+        if (b == 1 && d == 0 && f == 0) {
+            if (refuse_master_enable && !(old & PCI_CMD_MASTER)) cmd &= (uint16_t)~PCI_CMD_MASTER;
+            if (refuse_master_disable && (old & PCI_CMD_MASTER)) cmd |= PCI_CMD_MASTER;
+        }
+        put16(x, 4, cmd);
+        return;
+    }                      /* команда; старшая часть (статус) - только чтение в модели */
     if (off >= 0x10 && off <= 0x24) {
         int i = (off - 0x10) / 4;
         if (x->bar_size[i] == 0) {
@@ -142,13 +152,15 @@ void host_mmio_write(volatile void* a, int size, uint64_t v) {
                 if (!(dv.gf[1] & 1)) viol++;                                            /* VERSION_1 обязателен */
                 if (opt.reject_features) { dv.status = (uint8_t)(s & ~8); return; }
             }
-            if ((s & 4) && !(dv.status & 4)) { if (!(s & 8) || !dv.queue_programmed) viol++; }
+            if ((s & 4) && !(dv.status & 4)) {
+                if (!(s & 8) || !dv.queue_programmed || !(get32(F(1, 0, 0), 4) & PCI_CMD_MASTER)) viol++;
+            }
             dv.status = s; return;
         }
         case 22: dv.qsel = (uint16_t)v; return;
         case 24: dv.qsize = (uint16_t)v; if (v > 256 || (v & (v - 1))) viol++; return;
         case 26: return;
-        case 28: if (v == 1) { if (!dv.desc || !dv.avail || !dv.used || !dv.qsize || (dv.desc & 15) || (dv.avail & 1) || (dv.used & 3) || !(dv.status & 8) || (dv.status & 4)) viol++; dv.qen = 1; dv.queue_programmed = 1; } return;
+        case 28: if (v == 1) { if ((get32(F(1, 0, 0), 4) & PCI_CMD_MASTER) || !dv.desc || !dv.avail || !dv.used || !dv.qsize || (dv.desc & 15) || (dv.avail & 1) || (dv.used & 3) || !(dv.status & 8) || (dv.status & 4)) viol++; dv.qen = 1; dv.queue_programmed = 1; } return;
         case 32: dv.desc = (dv.desc & ~0xFFFFFFFFull) | (uint32_t)v; return;
         case 36: dv.desc = (dv.desc & 0xFFFFFFFFull) | (v << 32); return;
         case 40: dv.avail = (dv.avail & ~0xFFFFFFFFull) | (uint32_t)v; return;
@@ -182,6 +194,7 @@ static void vcap(fdev_t* d, int at, int next, int type, int bar, uint32_t off, u
 static uint8_t* vblk_cfg_space;
 
 static void model_init(vopt_t o, uint16_t devid) {
+    refuse_master_enable = refuse_master_disable = 0;
     opt = o; memset(&dv, 0, sizeof dv); memset(bus_dev, 0, sizeof bus_dev); memset(mmio, 0, sizeof mmio); viol = 0;
     mkhdr(F(0, 0, 0), 0x8086, 0x1237, 6, 0, 0);                                         /* хост-мост */
     mkhdr(F(0, 1, 0), 0x8086, 0x1111, 6, 4, 1); put32(F(0, 1, 0), 0x18, 0x00010100u);              /* мост на шину 1 */
@@ -319,7 +332,7 @@ int main(void) {
     CHECK(viol == 0);
 
     /* Stop reports completion only once the transport acknowledges reset. */
-    virtio_dev_t stopped = { .common = mmio };
+    virtio_dev_t stopped = { .common = mmio, .pci = pci_find(VIRTIO_VENDOR, 0x1042) };
     dv.status = VIRTIO_ST_ACK | VIRTIO_ST_DRIVER_OK;
     reset_delay = 4;
     CHECK(virtio_fail(&stopped) == 0 && dv.status == 0 && reset_polls == 0);
@@ -329,6 +342,40 @@ int main(void) {
     reset_delay = 0;
     CHECK(virtio_fail(&stopped) == 0 && dv.status == 0);
     puts("virtio: reset acknowledges delayed stop and reports an unresponsive device (PASS)");
+
+    model_init(o0, 0x1042);
+    pci_init();
+    const pci_dev_t* transport_pci = pci_find(VIRTIO_VENDOR, 0x1042);
+    CHECK(transport_pci);
+    put16(F(1, 0, 0), 4, PCI_CMD_MASTER); /* Firmware left DMA enabled. */
+    virtio_dev_t transport;
+    refuse_master_disable = 1;
+    CHECK(virtio_attach(&transport, transport_pci) < 0 && !transport.common);
+    refuse_master_disable = 0;
+    CHECK(virtio_attach(&transport, transport_pci) == 0);
+    CHECK(!(get32(F(1, 0, 0), 4) & PCI_CMD_MASTER));
+    CHECK(virtio_begin(&transport, 0) == 0);
+    CHECK(virtio_driver_ok(&transport) < 0 && !(get32(F(1, 0, 0), 4) & PCI_CMD_MASTER));
+    virtq_t transport_queue;
+    CHECK(virtio_queue_setup(&transport, &transport_queue, 0, 8) == 0);
+    refuse_master_enable = 1;
+    CHECK(virtio_driver_ok(&transport) < 0 && !(dv.status & VIRTIO_ST_DRIVER_OK));
+    refuse_master_enable = 0;
+    CHECK(virtio_driver_ok(&transport) == 0 && (get32(F(1, 0, 0), 4) & PCI_CMD_MASTER));
+
+    refuse_master_disable = 1;
+    CHECK(virtio_fail(&transport) < 0 && dv.status == 0); /* Reset alone is insufficient. */
+    refuse_master_disable = 0;
+    CHECK(virtio_fail(&transport) == 0 && !(get32(F(1, 0, 0), 4) & PCI_CMD_MASTER));
+
+    CHECK(virtio_begin(&transport, 0) == 0);
+    CHECK(virtio_queue_setup(&transport, &transport_queue, 0, 8) == 0);
+    CHECK(virtio_driver_ok(&transport) == 0);
+    reset_delay = -1;
+    CHECK(virtio_fail(&transport) < 0 && !(get32(F(1, 0, 0), 4) & PCI_CMD_MASTER));
+    reset_delay = 0;
+    CHECK(virtio_fail(&transport) == 0 && !viol);
+    puts("virtio: queue-before-master and independent reset/readback failure checks (PASS)");
 
     printf("virtio: PCI bus/bridge/BAR/capabilities, virtio 1.0 init order, rings, chunking, size_max, RO, flush, timeout, KiraFS over virtio passed\n");
     return 0;
