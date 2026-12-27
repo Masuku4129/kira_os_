@@ -93,8 +93,9 @@ int kira_smmu_v3_revoke_deny(struct kira_smmu *smmu, const struct kira_smmu_plat
 /* Immutable 4 KiB mappings in one 2 MiB IOVA window. The five contiguous
    table pages and all data pages must be exclusively pinned by the caller.
    Supply distinct physical pages and strictly increasing IOVAs. Flags of
-   zero mean read-only. Keep the mapping list stable until attach returns. From the first attach attempt keep them intact while domain->smmu
-   is non-NULL, including on timeout. Caller validates the PCI route, ensures
+   zero mean read-only. Keep the mapping list stable until attach returns.
+   Keep the table and data pages pinned while domain->smmu is non-NULL,
+   including on timeout. Caller validates the PCI route, ensures
    cache coherency and quiesces the device during attach, revoke and restart.
    These calls do not modify PCI Bus Master. Serialize lifecycle externally. */
 #define KIRA_SMMU_STAGE1_TABLE_PAGES 5u

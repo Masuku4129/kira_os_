@@ -465,6 +465,8 @@ int main(void)
         {0x603000, 0x900000, KIRA_SMMU_PAGE_WRITE},
     };
     const unsigned before_map = smmu.cmdq_producer;
+    CHECK(kira_smmu_v3_attach_pages(&smmu, &p, &page_domain, 13, page_tables,
+                                   0x400000, (const void *)page_tables, 1) == KIRA_SMMU_INVALID);
     mappings[1].physical = mappings[0].physical;
     CHECK(kira_smmu_v3_attach_pages(&smmu, &p, &page_domain, 13, page_tables,
                                    0x400000, mappings, 2) == KIRA_SMMU_INVALID);

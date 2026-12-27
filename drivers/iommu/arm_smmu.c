@@ -569,6 +569,14 @@ int kira_smmu_v3_attach_pages(struct kira_smmu *smmu, const struct kira_smmu_pla
         sid >= smmu->stream_id_limit || !tables_pa ||
         (((uintptr_t)tables | tables_pa) & (SMMU_PAGE_SIZE - 1u)))
         return KIRA_SMMU_INVALID;
+    size_t mapping_bytes = count * sizeof(*mappings);
+    if (smmu_ranges_overlap((uintptr_t)tables, table_bytes, (uintptr_t)mappings, mapping_bytes) ||
+        smmu_ranges_overlap((uintptr_t)tables, table_bytes, (uintptr_t)domain, sizeof(*domain)) ||
+        smmu_ranges_overlap((uintptr_t)tables, table_bytes, (uintptr_t)smmu, sizeof(*smmu)) ||
+        smmu_ranges_overlap((uintptr_t)tables, table_bytes, (uintptr_t)platform, sizeof(*platform)) ||
+        smmu_ranges_overlap((uintptr_t)mappings, mapping_bytes, (uintptr_t)domain, sizeof(*domain)) ||
+        smmu_ranges_overlap((uintptr_t)mappings, mapping_bytes, (uintptr_t)smmu, sizeof(*smmu)))
+        return KIRA_SMMU_INVALID;
     unsigned output_size = smmu->idr5 & 7u;
     if (!(smmu->idr0 & (1u << 1)) || ((smmu->idr0 >> 2) & 3u) < 2u ||
         !(smmu->idr5 & (1u << 4)) || output_size > 6u)
