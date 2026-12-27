@@ -73,10 +73,13 @@ int virtio_gpu_probe(void) {
         uart_print("[KIRA GPU] virtio-gpu control queue did not start.\n");
         return -2;
     }
-    virtio_driver_ok(&dev);
     cmd = (uint8_t*)virtio_dma_alloc(4096, &cmd_phys);
     resp = (uint8_t*)virtio_dma_alloc(4096, &resp_phys);
-    if (!cmd || !resp) { gpu_disable(); return -3; }
+    if (!cmd || !resp || virtio_dma_grant(&dev, cmd_phys, 4096) ||
+        virtio_dma_grant(&dev, resp_phys, 4096) || virtio_driver_ok(&dev)) {
+        gpu_disable();
+        return -3;
+    }
 
     vgpu_info_t* di = (vgpu_info_t*)resp;
     vgpu_get_display_info((vgpu_hdr_t*)cmd);

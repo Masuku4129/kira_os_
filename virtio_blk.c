@@ -39,7 +39,12 @@ static int request(uint32_t type, uint64_t sector, uint32_t sectors) {
     b[n++] = (virtq_buf_t){ hdr_phys, sizeof(req_hdr_t), 0 };
     if (type != T_FLUSH) b[n++] = (virtq_buf_t){ bounce_phys, sectors * BLK_SECTOR, type == T_IN };
     b[n++] = (virtq_buf_t){ status_phys, 1, 1 };
-    if (virtq_run(&vq, b, n) != 0) { dead = 1; virtio_fail(&vdev); uart_print("[KIRA VIRTIO] blk request timeout: device disabled.\n"); return -4; }
+    if (virtq_run(&vq, b, n) != 0) {
+        dead = 1;
+        if (virtio_fail(&vdev)) uart_print("[KIRA VIRTIO] blk timeout: stop not confirmed, DMA buffers retained.\n");
+        else uart_print("[KIRA VIRTIO] blk timeout: device stopped.\n");
+        return -4;
+    }
     return *status_byte == 0 ? 0 : -3;
 }
 
@@ -147,10 +152,13 @@ blk_dev_t* virtio_blk_probe(void) {
         if (smax >= BLK_SECTOR && smax / BLK_SECTOR < chunk_sectors) chunk_sectors = smax / BLK_SECTOR;
         if (smax && smax < BLK_SECTOR) { virtio_fail(&vdev); uart_print("[KIRA VIRTIO] blk: size_max below one sector.\n"); return 0; }
     }
-    virtio_driver_ok(&vdev);
-
     uint64_t cap = MMIO_R32(vdev.devcfg + 0) | ((uint64_t)MMIO_R32(vdev.devcfg + 4) << 32);
     if (cap < 16) { virtio_fail(&vdev); uart_print("[KIRA VIRTIO] blk: disk too small.\n"); return 0; }
+    if (virtio_driver_ok(&vdev)) {
+        virtio_fail(&vdev);
+        uart_print("[KIRA VIRTIO] blk: activation not confirmed.\n");
+        return 0;
+    }
     disk.sectors = cap;
     disk.read = vblk_read; disk.write = vblk_write; disk.flush = vblk_flush; disk.priv = 0;
     const char* nm = "virtio-blk"; unsigned i = 0;

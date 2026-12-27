@@ -25,6 +25,7 @@ typedef struct {
     volatile uint8_t* isr;
     volatile uint8_t* devcfg;
     uint64_t features;               /* согласованные */
+    uint8_t queue_ready;            /* at least one programmed queue acknowledged */
     uint16_t msix_vec;               /* запись MSI-X для очередей (0xFFFF - без прерываний, опрос) */
 } virtio_dev_t;
 
@@ -45,7 +46,8 @@ int  virtio_attach(virtio_dev_t* v, const pci_dev_t* pci);
 /* Сброс, ACK, DRIVER, согласование признаков (нужен VERSION_1; из want берутся только предложенные), FEATURES_OK. */
 int  virtio_begin(virtio_dev_t* v, uint64_t want);
 int  virtio_queue_setup(virtio_dev_t* v, virtq_t* q, uint16_t index, uint16_t max_size);
-void virtio_driver_ok(virtio_dev_t* v);
+/* Enable Bus Master after queues and DMA buffers are ready. */
+int  virtio_driver_ok(virtio_dev_t* v);
 /* FAILED + сброс: 0 только после подтверждения устройства, <0 при таймауте.
    Вызывающий останавливает отправку команд до вызова. Без подтверждения не
    освобождать память устройства. Отзыв отображений IOMMU — отдельный шаг. */

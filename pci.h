@@ -43,6 +43,8 @@ void     pci_write32(const pci_dev_t* d, uint16_t off, uint32_t v);
 #define PCI_CMD_MEM    0x2
 #define PCI_CMD_MASTER 0x4
 #define PCI_CMD_INTX_OFF 0x400   /* без прерываний INTx: драйверы работают опросом */
+/* Change only Bus Master and confirm readback. 0 on success. */
+int pci_set_bus_master(const pci_dev_t* d, int enable);
 void pci_enable(const pci_dev_t* d, uint16_t cmd_bits);    /* включает decode памяти/портов и bus mastering; гасит INTx-маску не трогая */
 
 /* Список capabilities: первый вызов с prev = 0, дальше - с предыдущим смещением. 0 - конец. */
