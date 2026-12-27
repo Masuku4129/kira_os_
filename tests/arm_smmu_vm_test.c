@@ -68,8 +68,8 @@ static struct kira_smmu smmu;
 /* Private sentinel pages double as IOVAs. If translation is bypassed, an
    attempted write lands in the fixture, never in unrelated guest memory. */
 static _Alignas(4096) uint8_t tables[KIRA_SMMU_STAGE1_TABLE_PAGES * 4096u];
-static _Alignas(4096) volatile uint8_t data_page[8192];
-static _Alignas(4096) volatile uint8_t sentinel[8192];
+static _Alignas(4096) volatile uint8_t data_page[16384];
+static _Alignas(16384) volatile uint8_t sentinel[16384];
 static struct kira_smmu_page_domain domain;
 
 static void dma_require(int ok, const char *why)
@@ -147,10 +147,17 @@ static void exercise_dma(uint32_t sid, const struct kira_smmu_platform *p)
     dma_require((*(volatile uint32_t *)edu & 0xffffu) == 0xedu, "SMMU EDU BAR FAIL\n");
 
     uint64_t iova = (uintptr_t)sentinel;
-    dma_require(!kira_smmu_v3_attach_page(&smmu, p, &domain, sid, tables, (uintptr_t)tables,
-                                          iova, (uintptr_t)data_page),
-                "SMMU attach mapping FAIL\n");
-    for (unsigned i = 0; i < 8; ++i) data_page[i] = (uint8_t)(i + 17u);
+    const struct kira_smmu_mapping mappings[] = {
+        {iova, (uintptr_t)data_page, KIRA_SMMU_PAGE_WRITE},
+        {iova + 4096u, (uintptr_t)(data_page + 4096u), 0},
+    };
+    dma_require(!kira_smmu_v3_attach_pages(&smmu, p, &domain, sid, tables, (uintptr_t)tables,
+                                           mappings, sizeof mappings / sizeof mappings[0]),
+                "SMMU attach mappings FAIL\n");
+    for (unsigned i = 0; i < 8; ++i) {
+        data_page[i] = (uint8_t)(i + 17u);
+        data_page[i + 4096u] = (uint8_t)(i + 49u);
+    }
     *pci_cmd = 6u;
     barrier(0);
     dma_require((*pci_cmd & 4u) != 0, "SMMU EDU Bus Master enable FAIL\n");
@@ -159,11 +166,23 @@ static void exercise_dma(uint32_t sid, const struct kira_smmu_platform *p)
     for (unsigned i = 0; i < 8; ++i)
         dma_require(data_page[8u + i] == i + 17u && sentinel[i + 8u] == 0,
                     "SMMU translated DMA round trip FAIL\n");
+    edu_transfer(edu, iova + 4096u, 0x40000, 0);
+    edu_transfer(edu, 0x40000, iova + 24u, 1);
+    for (unsigned i = 0; i < 8; ++i)
+        dma_require(data_page[i + 24u] == i + 49u, "SMMU read-only page read FAIL\n");
+
     unsigned events = edu_event_count(sid);
-    edu_transfer(edu, 0x40000, iova + 4096u, 1);
+    edu_transfer(edu, 0x40000, iova + 4104u, 1);
+    dma_require(edu_event_count(sid) > events, "SMMU missing read-only write event FAIL\n");
+    for (unsigned i = 0; i < 8; ++i)
+        dma_require(!sentinel[i + 4104u] && !data_page[i + 4104u],
+                    "SMMU read-only destination changed FAIL\n");
+
+    events = edu_event_count(sid);
+    edu_transfer(edu, 0x40000, iova + 8192u, 1);
     dma_require(edu_event_count(sid) > events, "SMMU missing unmapped-access event FAIL\n");
     for (unsigned i = 0; i < 8; ++i)
-        dma_require(!sentinel[i + 4096u] && !data_page[i + 4096u],
+        dma_require(!sentinel[i + 8192u] && !data_page[i + 8192u],
                     "SMMU unmapped neighbor changed FAIL\n");
 
     *pci_cmd = 2u;
@@ -181,6 +200,21 @@ static void exercise_dma(uint32_t sid, const struct kira_smmu_platform *p)
     dma_require(!(*pci_cmd & 4u), "SMMU EDU final stop FAIL\n");
     for (unsigned i = 0; i < 8; ++i)
         dma_require(!data_page[i + 16u] && !sentinel[i + 16u], "SMMU revoked mapping changed memory FAIL\n");
+    /* Rebind the same function and IOVA to new backing while DMA is stopped. */
+    dma_require(!kira_smmu_v3_attach_page(&smmu, p, &domain, sid, tables, (uintptr_t)tables,
+                                          iova, (uintptr_t)(data_page + 12288u)),
+                "SMMU EDU rebind FAIL\n");
+    *pci_cmd = 6u;
+    barrier(0);
+    edu_transfer(edu, 0x40000, iova + 16u, 1);
+    *pci_cmd = 2u;
+    barrier(0);
+    dma_require(!(*pci_cmd & 4u) && !kira_smmu_v3_revoke_page(&domain, p),
+                "SMMU EDU second stop or revoke FAIL\n");
+    for (unsigned i = 0; i < 8; ++i)
+        dma_require(data_page[i + 12304u] == i + 49u && !data_page[i + 16u] && !sentinel[i + 16u],
+                    "SMMU rebind used the old backing FAIL\n");
+    uart("SMMUv3 QEMU: EDU read-only page and fresh backing after rebind PASS\n");
     uart("SMMUv3 QEMU: EDU translated transfer, confinement and revoke PASS\n");
 }
 #endif
