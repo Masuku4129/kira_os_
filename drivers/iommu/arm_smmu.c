@@ -516,9 +516,10 @@ static int smmu_fence_page_domain(struct kira_smmu *smmu,
 }
 
 static void smmu_publish_page_tables(void *tables, uint64_t pa, uint32_t sid,
-                                      uint64_t iova, uint64_t data_pa, unsigned output_size)
+                                      const struct kira_smmu_mapping *mappings,
+                                      size_t count, unsigned output_size)
 {
-    const unsigned shifts[] = {39, 30, 21, 12};
+    const unsigned shifts[] = {39, 30, 21};
     uint64_t *cd = tables;
     smmu_zero_memory(tables, KIRA_SMMU_STAGE1_TABLE_PAGES * SMMU_PAGE_SIZE);
     /* AArch64 context, T0SZ=16, 4 KiB granule, TTBR1 walks disabled,
@@ -528,26 +529,53 @@ static void smmu_publish_page_tables(void *tables, uint64_t pa, uint32_t sid,
             (1ull << 45) | (1ull << 46) | (1ull << 47) | ((uint64_t)sid << 48);
     cd[1] = pa + SMMU_PAGE_SIZE;
     cd[3] = 0xff; /* MAIR AttrIdx 0: Normal WB. */
-    for (unsigned level = 0; level < 4; ++level) {
+    for (unsigned level = 0; level < 3; ++level) {
         uint64_t *table = (uint64_t *)((uint8_t *)tables + (level + 1u) * SMMU_PAGE_SIZE);
-        unsigned index = (unsigned)((iova >> shifts[level]) & 511u);
-        table[index] = level < 3 ? (pa + (level + 2u) * SMMU_PAGE_SIZE) | 3u :
-                       data_pa | 3u | (3u << 8) | (1u << 10) | (1u << 11) |
-                       (1ull << 53) | (1ull << 54);
+        unsigned index = (unsigned)((mappings[0].iova >> shifts[level]) & 511u);
+        table[index] = (pa + (level + 2u) * SMMU_PAGE_SIZE) | 3u;
+    }
+    uint64_t *leaf = (uint64_t *)((uint8_t *)tables + 4u * SMMU_PAGE_SIZE);
+    for (size_t i = 0; i < count; ++i) {
+        uint64_t attrs = 3u | (3u << 8) | (1u << 10) | (1u << 11) |
+                         (1ull << 53) | (1ull << 54);
+        if (!(mappings[i].flags & KIRA_SMMU_PAGE_WRITE)) attrs |= 1u << 7;
+        leaf[(mappings[i].iova >> 12) & 511u] = mappings[i].physical | attrs;
     }
 }
 
-int kira_smmu_v3_attach_page(struct kira_smmu *smmu, const struct kira_smmu_platform *platform,
-                              struct kira_smmu_page_domain *domain, uint32_t sid,
-                              void *tables, uint64_t tables_pa, uint64_t iova, uint64_t data_pa)
+static int smmu_ranges_overlap(uint64_t a, size_t a_bytes, uint64_t b, size_t b_bytes)
+{
+    return a < b ? b - a < a_bytes : a - b < b_bytes;
+}
+
+static int smmu_overlaps_control(const struct kira_smmu *smmu, uint64_t address, size_t bytes)
+{
+    return smmu_ranges_overlap(address, bytes, smmu->cmdq_physical, SMMU_CMDQ_BYTES) ||
+           smmu_ranges_overlap(address, bytes, smmu->evtq_allocation_physical,
+                               smmu->evtq_allocation_pages * SMMU_PAGE_SIZE) ||
+           smmu_ranges_overlap(address, bytes, smmu->stream_table_allocation_physical,
+                               smmu->stream_table_allocation_pages * SMMU_PAGE_SIZE);
+}
+
+int kira_smmu_v3_attach_pages(struct kira_smmu *smmu, const struct kira_smmu_platform *platform,
+                               struct kira_smmu_page_domain *domain, uint32_t sid,
+                               void *tables, uint64_t tables_pa,
+                               const struct kira_smmu_mapping *mappings, size_t count)
 {
     const uint64_t input_limit = 1ull << 48;
     const size_t table_bytes = KIRA_SMMU_STAGE1_TABLE_PAGES * SMMU_PAGE_SIZE;
-    if (!smmu_usable_queue(smmu, platform) || !domain || !tables ||
-        sid >= smmu->stream_id_limit || !tables_pa || !data_pa ||
-        (((uintptr_t)tables | tables_pa | iova | data_pa) & (SMMU_PAGE_SIZE - 1u)) ||
-        iova >= input_limit ||
-        (data_pa >= tables_pa && data_pa - tables_pa < table_bytes))
+    if (!smmu_usable_queue(smmu, platform) || !domain || !tables || !mappings ||
+        !count || count > KIRA_SMMU_STAGE1_MAX_PAGES ||
+        sid >= smmu->stream_id_limit || !tables_pa ||
+        (((uintptr_t)tables | tables_pa) & (SMMU_PAGE_SIZE - 1u)))
+        return KIRA_SMMU_INVALID;
+    size_t mapping_bytes = count * sizeof(*mappings);
+    if (smmu_ranges_overlap((uintptr_t)tables, table_bytes, (uintptr_t)mappings, mapping_bytes) ||
+        smmu_ranges_overlap((uintptr_t)tables, table_bytes, (uintptr_t)domain, sizeof(*domain)) ||
+        smmu_ranges_overlap((uintptr_t)tables, table_bytes, (uintptr_t)smmu, sizeof(*smmu)) ||
+        smmu_ranges_overlap((uintptr_t)tables, table_bytes, (uintptr_t)platform, sizeof(*platform)) ||
+        smmu_ranges_overlap((uintptr_t)mappings, mapping_bytes, (uintptr_t)domain, sizeof(*domain)) ||
+        smmu_ranges_overlap((uintptr_t)mappings, mapping_bytes, (uintptr_t)smmu, sizeof(*smmu)))
         return KIRA_SMMU_INVALID;
     unsigned output_size = smmu->idr5 & 7u;
     if (!(smmu->idr0 & (1u << 1)) || ((smmu->idr0 >> 2) & 3u) < 2u ||
@@ -557,8 +585,21 @@ int kira_smmu_v3_attach_page(struct kira_smmu *smmu, const struct kira_smmu_plat
     static const unsigned output_bits[] = {32, 36, 40, 42, 44, 48};
     if (output_size > 5u) output_size = 5u;
     uint64_t output_limit = 1ull << output_bits[output_size];
-    if (tables_pa > output_limit - table_bytes || data_pa >= output_limit)
+    if (tables_pa > output_limit - table_bytes ||
+        smmu_overlaps_control(smmu, tables_pa, table_bytes))
         return KIRA_SMMU_INVALID;
+    for (size_t i = 0; i < count; ++i) {
+        const struct kira_smmu_mapping *m = &mappings[i];
+        if (((m->iova | m->physical) & (SMMU_PAGE_SIZE - 1u)) ||
+            m->iova >= input_limit || (m->iova >> 21) != (mappings[0].iova >> 21) ||
+            (i && m->iova <= mappings[i - 1u].iova) || !m->physical ||
+            m->physical >= output_limit || (m->flags & ~KIRA_SMMU_PAGE_WRITE) ||
+            smmu_ranges_overlap(m->physical, SMMU_PAGE_SIZE, tables_pa, table_bytes) ||
+            smmu_overlaps_control(smmu, m->physical, SMMU_PAGE_SIZE))
+            return KIRA_SMMU_INVALID;
+        for (size_t j = 0; j < i; ++j)
+            if (mappings[j].physical == m->physical) return KIRA_SMMU_INVALID;
+    }
     if (__atomic_exchange_n(&smmu->cmdq_lock, 1, __ATOMIC_ACQUIRE)) return KIRA_SMMU_BUSY;
 
     int rc = KIRA_SMMU_HARDWARE_ERROR;
@@ -575,7 +616,7 @@ int kira_smmu_v3_attach_page(struct kira_smmu *smmu, const struct kira_smmu_plat
     rc = smmu_fence_page_domain(smmu, platform, sid);
     if (rc) goto done;
 
-    smmu_publish_page_tables(tables, tables_pa, sid, iova, data_pa, output_size);
+    smmu_publish_page_tables(tables, tables_pa, sid, mappings, count, output_size);
     if (platform->clean_cache) platform->clean_cache(platform->context, tables, table_bytes);
     ste[1] = 2ull | (1ull << 2) | (1ull << 4) | (3ull << 6);
     if (platform->clean_cache) platform->clean_cache(platform->context, ste, 8u * sizeof *ste);
@@ -588,6 +629,14 @@ int kira_smmu_v3_attach_page(struct kira_smmu *smmu, const struct kira_smmu_plat
 done:
     __atomic_store_n(&smmu->cmdq_lock, 0, __ATOMIC_RELEASE);
     return rc;
+}
+
+int kira_smmu_v3_attach_page(struct kira_smmu *smmu, const struct kira_smmu_platform *platform,
+                              struct kira_smmu_page_domain *domain, uint32_t sid,
+                              void *tables, uint64_t tables_pa, uint64_t iova, uint64_t data_pa)
+{
+    const struct kira_smmu_mapping mapping = {iova, data_pa, KIRA_SMMU_PAGE_WRITE};
+    return kira_smmu_v3_attach_pages(smmu, platform, domain, sid, tables, tables_pa, &mapping, 1);
 }
 
 int kira_smmu_v3_revoke_page(struct kira_smmu_page_domain *domain,

@@ -90,17 +90,29 @@ int kira_smmu_v3_claim_deny(struct kira_smmu *smmu, const struct kira_smmu_platf
                            uint32_t sid, const void *requester);
 int kira_smmu_v3_revoke_deny(struct kira_smmu *smmu, const struct kira_smmu_platform *platform,
                             uint32_t sid, const void *requester);
-/* One immutable 4 KiB mapping in a caller-owned stage-1 domain. The five
-   contiguous table pages and the data page must be exclusively pinned by the
-   caller. From the first attach attempt keep them intact while domain->smmu
-   is non-NULL, including on timeout. Caller validates the PCI route, ensures
+/* Immutable 4 KiB mappings in one 2 MiB IOVA window. The five contiguous
+   table pages and all data pages must be exclusively pinned by the caller.
+   Supply distinct physical pages and strictly increasing IOVAs. Flags of
+   zero mean read-only. Keep the mapping list stable until attach returns.
+   Keep the table and data pages pinned while domain->smmu is non-NULL,
+   including on timeout. Caller validates the PCI route, ensures
    cache coherency and quiesces the device during attach, revoke and restart.
    These calls do not modify PCI Bus Master. Serialize lifecycle externally. */
 #define KIRA_SMMU_STAGE1_TABLE_PAGES 5u
+#define KIRA_SMMU_STAGE1_MAX_PAGES 512u
+#define KIRA_SMMU_PAGE_WRITE 1u
+struct kira_smmu_mapping {
+    uint64_t iova, physical;
+    uint32_t flags;
+};
 struct kira_smmu_page_domain {
     struct kira_smmu *smmu;
     uint32_t sid;
 };
+int kira_smmu_v3_attach_pages(struct kira_smmu *smmu, const struct kira_smmu_platform *platform,
+                               struct kira_smmu_page_domain *domain, uint32_t sid,
+                               void *tables, uint64_t tables_pa,
+                               const struct kira_smmu_mapping *mappings, size_t count);
 int kira_smmu_v3_attach_page(struct kira_smmu *smmu, const struct kira_smmu_platform *platform,
                               struct kira_smmu_page_domain *domain, uint32_t sid,
                               void *tables, uint64_t tables_pa, uint64_t iova,

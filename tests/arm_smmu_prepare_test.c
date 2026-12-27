@@ -454,6 +454,42 @@ int main(void)
     CHECK(kira_smmu_v3_release(&smmu, &p) == KIRA_SMMU_OK && free_calls == 3);
     puts("arm_smmu: one-page translation and ownership through ASID-fence timeout (PASS)");
 
+    reset_test_platform(&smmu);
+    p = platform(); model = &smmu; ack_control = 1; test_sid = 13;
+    *(uint32_t *)registers_page = (1u << 1) | (2u << 2);
+    *(uint32_t *)(registers_page + 0x14) = (1u << 4) | 4u;
+    CHECK(kira_smmu_v3_prepare(&smmu, 0x100000u, &p) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_enable(&smmu, &p) == KIRA_SMMU_OK);
+    struct kira_smmu_mapping mappings[] = {
+        {0x601000, 0x800000, 0},
+        {0x603000, 0x900000, KIRA_SMMU_PAGE_WRITE},
+    };
+    const unsigned before_map = smmu.cmdq_producer;
+    CHECK(kira_smmu_v3_attach_pages(&smmu, &p, &page_domain, 13, page_tables,
+                                   0x400000, (const void *)page_tables, 1) == KIRA_SMMU_INVALID);
+    mappings[1].physical = mappings[0].physical;
+    CHECK(kira_smmu_v3_attach_pages(&smmu, &p, &page_domain, 13, page_tables,
+                                   0x400000, mappings, 2) == KIRA_SMMU_INVALID);
+    mappings[1].physical = smmu.cmdq_physical;
+    CHECK(kira_smmu_v3_attach_pages(&smmu, &p, &page_domain, 13, page_tables,
+                                   0x400000, mappings, 2) == KIRA_SMMU_INVALID);
+    mappings[1].physical = 0x900000;
+    mappings[1].iova = 0x800000;
+    CHECK(kira_smmu_v3_attach_pages(&smmu, &p, &page_domain, 13, page_tables,
+                                   0x400000, mappings, 2) == KIRA_SMMU_INVALID);
+    mappings[1].iova = mappings[0].iova;
+    CHECK(kira_smmu_v3_attach_pages(&smmu, &p, &page_domain, 13, page_tables,
+                                   0x400000, mappings, 2) == KIRA_SMMU_INVALID);
+    mappings[1].iova = 0x603000;
+    CHECK(!page_domain.smmu && smmu.cmdq_producer == before_map);
+    CHECK(kira_smmu_v3_attach_pages(&smmu, &p, &page_domain, 13, page_tables,
+                                   0x400000, mappings, 2) == KIRA_SMMU_OK);
+    CHECK((page_tables[4][1] & (1u << 7)) && !(page_tables[4][3] & (1u << 7)));
+    CHECK(!page_tables[4][0] && !page_tables[4][2] && !page_tables[4][4]);
+    CHECK(kira_smmu_v3_revoke_page(&page_domain, &p) == KIRA_SMMU_OK);
+    CHECK(kira_smmu_v3_release(&smmu, &p) == KIRA_SMMU_OK);
+    puts("arm_smmu: sparse DMA window, mixed rights, alias rejection (PASS)");
+
     puts("ARM SMMUv3 prepare: validation, stream table setup and allocation unwind passed");
     return 0;
 }
