@@ -1,0 +1,29 @@
+name: KIRA Terminal Android QEMU backend gate
+on:
+  push:
+    branches: [android/kira-terminal-qemu-backend]
+    paths:
+      - 'android/kira-terminal-emulator/**'
+      - '.github/workflows/kira-terminal-qemu.yml'
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends patchelf
+          mkdir -p out/kira-qemu
+          patchelf --version | tee out/kira-qemu/patchelf.txt
+          bash android/kira-terminal-emulator/build-backend.sh out/kira-qemu
+      - name: Upload diagnostics only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: kira-terminal-qemu-backend-audit
+          path: out/kira-qemu/
