@@ -1,0 +1,50 @@
+name: KIRA Terminal Android compile only
+on:
+  pull_request:
+    paths:
+      - 'android/kira-terminal/**'
+      - '.github/workflows/kira-terminal-compile.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install Android SDK 35 components
+        run: |
+          sdk=/usr/local/lib/android/sdk
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" 'platforms;android-35' 'build-tools;35.0.0'
+          test -f "$sdk/platforms/android-35/android.jar"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+      - name: Compile real Android source (no APK)
+        run: gradle -p android/kira-terminal --no-daemon :compileDebugJavaWithJavac
+      - name: Verify the final package gate without producing an APK
+        run: |
+          gradle -p android/kira-terminal --no-daemon :packageDebug --dry-run > "$RUNNER_TEMP/package-graph"
+          grep -F ':verifyKiraTerminalPackagingReadiness SKIPPED' "$RUNNER_TEMP/package-graph"
+          if gradle -p android/kira-terminal --no-daemon :verifyKiraTerminalPackagingReadiness > "$RUNNER_TEMP/package-gate" 2>&1; then
+            cat "$RUNNER_TEMP/package-gate"
+            exit 1
+          fi
+          grep -F 'accepted combined guest, installed Android runner, and authorized signer required' "$RUNNER_TEMP/package-gate"
+      - name: Test offline terminal logic
+        working-directory: android/kira-terminal
+        run: |
+          classes=$(mktemp -d)
+          base=src/main/java/org/kiraos/terminal
+          javac --release 11 -Xlint:all -Werror -d "$classes" \
+            "$base/SerialTranscript.java" "$base/GuestTerminalSession.java" "$base/LocalGuestProcess.java" tests/*.java
+          for test in SerialTranscriptTest GuestTerminalSessionTest LocalGuestProcessTest; do
+            java -cp "$classes" "org.kiraos.terminal.$test"
+          done
+          python3 -m py_compile stage-guest.py

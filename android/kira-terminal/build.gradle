@@ -1,0 +1,30 @@
+plugins { id 'com.android.application' version '8.7.3' }
+android {
+    namespace 'org.kiraos.terminal'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+    defaultConfig {
+        applicationId 'org.kiraos.terminal'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+    packaging { jniLibs { useLegacyPackaging true } }
+}
+def releaseGate = tasks.register('verifyKiraTerminalPackagingReadiness') {
+    doLast {
+        throw new GradleException('KIRA Terminal packaging blocked: accepted combined guest, installed Android runner, and authorized signer required')
+    }
+}
+tasks.configureEach {
+    if (name in ['assemble', 'bundle'] ||
+            name ==~ /(?:package|bundle|assemble|install)(?:Debug|Release)(?:AndroidTest|Bundle|UniversalApk)?/) {
+        dependsOn releaseGate
+    }
+}
